@@ -4,10 +4,23 @@
 #include <DHT.h>
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
+#include <ESP8266HTTPClient.h>
+#include <WiFiClient.h>
+#include <EEPROM.h>
 
 static const char AP_SSID[] = "Watchtower_Team3";
 static const char AP_PASS[] = "12345678";
 static const char CORRECT_PIN[] = "7777";
+
+// Optional: set your router/hotspot credentials here (or configure via Web UI / Serial WIFI:SSID,PASS)
+static const char DEFAULT_STA_SSID[] = "Vivo";
+static const char DEFAULT_STA_PASS[] = "12344321";
+
+static const char TS_CHANNEL_ID[] = "3606277";
+static const char TS_WRITE_KEY[] = "HO9RBFCX6JPB678S";
+static const char TS_CHANNEL_URL[] = "https://thingspeak.mathworks.com/channels/3606277/private_show";
+static const unsigned long TS_MIN_MS = 15200UL;
+static const unsigned long TS_AUTO_MS = 16000UL;
 
 static const uint8_t PIN_SDA = D2;
 static const uint8_t PIN_SCL = D1;
@@ -22,6 +35,7 @@ static const uint8_t PIN_GRN = D4;
 enum Mode { DISARMED, ARMED, WARNING, INTRUSION, FIRE };
 static Mode mode = DISARMED;
 static Mode beforeFire = DISARMED;
+static Mode lastCloudMode = DISARMED;
 
 static DHT dht(PIN_DHT, DHT22);
 static LiquidCrystal_I2C* lcd = nullptr;
@@ -30,10 +44,16 @@ static ESP8266WebServer server(80);
 
 static unsigned long bootMs = 0, warnMs = 0, fireClrMs = 0, beepMs = 0;
 static unsigned long tSonar = 0, tDht = 0, tMq2 = 0, tLcd = 0, tLog = 0;
+static unsigned long lastCloudMs = 0;
 static float distCm = -1.0f, tempC = NAN, humPct = NAN;
 static bool dhtOk = false, grnOn = true, redOn = false, buzOn = false;
+static bool cloudEnabled = true, cloudHasUploaded = false;
 static uint8_t sonarHits = 0, dhtFails = 0, wrongPins = 0;
 static int mq2Raw = 0;
+static long lastEntryId = 0;
+static unsigned long cloudCount = 0;
+static String staSsid = "", staPass = "";
+static String cloudStatus = "Wi-Fi AP only (use live_bridge.py or set Wi-Fi)";
 static String eventText = "Ready";
 static String rxLine = "";
 static char lcd1[17] = "Watchtower Team3";
@@ -89,6 +109,14 @@ button:active{transform:scale(.97)}
 .msg{font-size:13px;color:#cbd5e1;margin-top:8px;text-align:center;min-height:18px}
 .log{background:#0b1120;border:1px solid #293548;border-radius:8px;padding:8px 10px;font-size:11px;font-family:Consolas,monospace;color:#94a3b8;max-height:92px;overflow:auto;margin-top:8px}
 .meta{font-size:11px;color:#94a3b8;line-height:1.5}
+.cloud-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.cloud-link{color:#38bdf8;font-size:12px;font-weight:700;text-decoration:none}
+.cloud-link:hover{text-decoration:underline}
+.cgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.cstat{background:#0b1120;border:1px solid #293548;border-radius:8px;padding:8px 10px;font-size:12px}
+.cstat b{display:block;font-size:14px;color:#f8fafc;margin-top:2px}
+.wifi-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.wifi-row input{flex:1;min-width:110px;background:#0b1120;border:1px solid #334155;color:#e2e8f0;border-radius:8px;padding:7px 9px;font-size:12px}
 </style>
 </head>
 <body>
@@ -163,17 +191,50 @@ button:active{transform:scale(.97)}
     <div id="logBox" class="log"></div>
   </div>
 
+  <div class="card">
+    <div class="cloud-top">
+      <div>
+        <div class="lbl">ThingSpeak Cloud Sync (Channel 3606277)</div>
+        <div id="cloudStat" class="sub">Waiting for sensor data...</div>
+      </div>
+      <a class="cloud-link" href="https://thingspeak.mathworks.com/channels/3606277/private_show" target="_blank" rel="noopener">Open Channel &#8599;</a>
+    </div>
+    <div class="cgrid">
+      <div class="cstat"><span class="lbl">Last Entry ID</span><b id="cloudEntry">--</b></div>
+      <div class="cstat"><span class="lbl">Uploads / Next</span><b id="cloudCount">0</b></div>
+    </div>
+    <div class="qrow" style="margin-top:0">
+      <button id="cloudAutoBtn" class="ok" onclick="toggleCloud()">Auto Upload: ON</button>
+      <button class="fn" onclick="uploadCloudNow()">Upload Now</button>
+      <button class="sec" onclick="loadCloudHistory()">Refresh Feed</button>
+    </div>
+    <div id="cloudFeed" class="log">Click Refresh Feed to view recent ThingSpeak entries...</div>
+    <details style="margin-top:8px">
+      <summary class="sub" style="cursor:pointer">Direct ESP8266 Wi-Fi Uplink (Optional, no PC needed): <span id="staInfo">AP Only</span></summary>
+      <div class="wifi-row">
+        <input id="wifiSsid" placeholder="Router/Hotspot Wi-Fi SSID">
+        <input id="wifiPass" type="password" placeholder="Wi-Fi Password">
+        <button class="fn" onclick="saveWifi()">Connect</button>
+        <button class="sec" onclick="clearWifi()">AP Only</button>
+      </div>
+    </details>
+  </div>
+
   <div class="card meta">
     <b>Team IDs:</b> 2611981049, 2611981056, 2611981066, 2611981067, 2611981068<br>
     <b>SDGs:</b> SDG 3 (Good Health &amp; Well-being) &bull; SDG 9 (Industry, Innovation &amp; Infrastructure) &bull; SDG 11 (Sustainable Cities &amp; Communities)<br>
+    <b>Cloud Fields:</b> F1=Gas(MQ-2), F2=Distance(cm), F3=Temp(C), F4=Humidity(%), F5=Mode(0-4).<br>
     <b>Keyboard:</b> Press <code>0-9</code> to type PIN, <code>Enter</code> to submit, <code>Backspace</code> to delete, <code>Esc</code> to clear.
   </div>
 </div>
 
 <script>
+const TS_CHANNEL='3606277',TS_WRITE='HO9RBFCX6JPB678S',TS_READ='G4WDSAW2A7GS14WK';
+const MODE_CODE={DISARMED:0,ARMED:1,WARNING:2,INTRUSION:3,FIRE:4};
 const defaultHost=(location.protocol==='http:'||location.protocol==='https:')?location.host:'localhost:8080';
 document.getElementById('hostIn').value=defaultHost;
 let pollingActive=false,live=false,timer=null,usbPort=null,usbReader=null,usbWriter=null,pin='',lastEvent='';
+let lastSnap=null,webCloudAuto=true,webLastUpload=0,webUploadCount=0,webLastEntry=null,webLastMode=null,webUploading=false;
 
 function baseUrl(){
   let h=document.getElementById('hostIn').value.trim();
@@ -309,14 +370,156 @@ async function sendCode(code){
   }
 }
 document.addEventListener('keydown',e=>{
-  if(document.activeElement===document.getElementById('hostIn'))return;
+  if(document.activeElement&&document.activeElement.tagName==='INPUT')return;
   if(e.key>='0'&&e.key<='9')k(e.key);
   else if(e.key==='Enter'||e.key==='#'){e.preventDefault();sub();}
   else if(e.key==='Backspace'){e.preventDefault();k('C');}
   else if(e.key==='Escape'||e.key==='*')k('*');
 });
 
+function renderCloudUI(c){
+  if(!c)return;
+  const autoOn=!!c.enabled;
+  const btn=document.getElementById('cloudAutoBtn');
+  btn.textContent='Auto Upload: '+(autoOn?'ON':'OFF');
+  btn.className=autoOn?'ok':'sec';
+  document.getElementById('cloudEntry').textContent=c.last_entry_id?('#'+c.last_entry_id):'--';
+  const nextTxt=(autoOn&&c.next_upload_in>0)?(' (next '+c.next_upload_in+'s)'):'';
+  document.getElementById('cloudCount').textContent=(c.upload_count||0)+nextTxt;
+  document.getElementById('cloudStat').textContent=c.status_text||'Ready';
+}
+
+async function uploadDirectToThingSpeak(snap,force){
+  if(!snap||webUploading)return;
+  const now=Date.now();
+  const elapsed=(now-webLastUpload)/1000;
+  if(webLastUpload>0&&elapsed<15.2){
+    if(force)document.getElementById('cloudStat').textContent='ThingSpeak 15s limit: wait '+Math.ceil(15.2-elapsed)+'s';
+    return;
+  }
+  webUploading=true;
+  document.getElementById('cloudStat').textContent='Uploading to ThingSpeak...';
+  try{
+    const p=new URLSearchParams();
+    p.set('api_key',TS_WRITE);
+    p.set('field1',snap.dist>=0?snap.dist.toFixed(1):'-1');
+    p.set('field2',String(snap.gas||0));
+    if(snap.dht){
+      p.set('field3',Number(snap.temp).toFixed(1));
+      p.set('field4',Number(snap.hum).toFixed(1));
+    }
+    p.set('field5',String(MODE_CODE[snap.mode]??0));
+    p.set('status',`${snap.mode} | D=${snap.dist>=0?snap.dist.toFixed(1)+'cm':'--'} | Gas=${snap.gas}`);
+    const r=await fetch('https://api.thingspeak.com/update',{method:'POST',body:p});
+    const txt=(await r.text()).trim();
+    const id=parseInt(txt,10);
+    if(id>0){
+      webLastUpload=Date.now();
+      webLastEntry=id;
+      webUploadCount++;
+      webLastMode=snap.mode;
+      renderCloudUI({enabled:webCloudAuto,last_entry_id:webLastEntry,upload_count:webUploadCount,next_upload_in:webCloudAuto?16:0,status_text:'Uploaded entry #'+id});
+      addLog('Cloud uploaded entry #'+id);
+      loadCloudHistory();
+    }else{
+      document.getElementById('cloudStat').textContent='Rejected by ThingSpeak (resp='+txt+')';
+    }
+  }catch(e){
+    document.getElementById('cloudStat').textContent='Cloud error: '+e.message;
+  }finally{
+    webUploading=false;
+  }
+}
+
+async function toggleCloud(){
+  if(usbPort){
+    webCloudAuto=!webCloudAuto;
+    renderCloudUI({enabled:webCloudAuto,last_entry_id:webLastEntry,upload_count:webUploadCount,next_upload_in:0,status_text:webCloudAuto?'Web Serial auto-upload ON':'Auto-upload paused'});
+    return;
+  }
+  try{
+    const r=await fetch(baseUrl()+'/api/cloud/toggle',{method:'POST'});
+    const d=await r.json();
+    if(d.cloud)renderCloudUI(d.cloud);
+    addLog(d.message||'Toggled cloud sync');
+  }catch(e){
+    addLog('Cloud toggle failed: not connected');
+  }
+}
+
+async function uploadCloudNow(){
+  if(usbPort){
+    await uploadDirectToThingSpeak(lastSnap,true);
+    return;
+  }
+  try{
+    const r=await fetch(baseUrl()+'/api/cloud/upload',{method:'POST'});
+    const d=await r.json();
+    if(d.cloud)renderCloudUI(d.cloud);
+    if(d.message)addLog('Cloud -> '+d.message);
+    if(d.ok)loadCloudHistory();
+  }catch(e){
+    addLog('Cloud upload failed: not connected');
+  }
+}
+
+async function loadCloudHistory(){
+  const box=document.getElementById('cloudFeed');
+  box.textContent='Loading ThingSpeak feed...';
+  try{
+    let data;
+    const bu=baseUrl();
+    if(!usbPort&&(bu.includes('localhost')||bu.includes('127.0.0.1'))){
+      const r=await fetch(bu+'/api/cloud/history',{cache:'no-store'});
+      data=await r.json();
+    }else{
+      const r=await fetch(`https://api.thingspeak.com/channels/${TS_CHANNEL}/feeds.json?api_key=${TS_READ}&results=6`,{cache:'no-store'});
+      data=await r.json();
+    }
+    if(data.error)throw new Error(data.error);
+    const feeds=(data.feeds||[]).slice().reverse();
+    if(!feeds.length){box.textContent='No cloud entries yet.';return;}
+    box.innerHTML=feeds.map(f=>{
+      const tm=f.created_at?new Date(f.created_at).toLocaleTimeString():'';
+      const parts=[
+        f.field1!==undefined&&f.field1!==null?'Gas:'+f.field1:null,
+        f.field2!==undefined&&f.field2!==null?'D:'+f.field2:null,
+        f.field3!==undefined&&f.field3!==null?'T:'+f.field3+'C':null,
+        f.field4!==undefined&&f.field4!==null?'H:'+f.field4+'%':null,
+      ].filter(Boolean).join(' ');
+      return `<div>#${f.entry_id} [${tm}] ${parts||'--'}</div>`;
+    }).join('');
+  }catch(e){
+    box.textContent='Cloud feed unavailable (needs internet): '+e.message;
+  }
+}
+
+async function saveWifi(){
+  const ssid=document.getElementById('wifiSsid').value.trim();
+  const pass=document.getElementById('wifiPass').value;
+  if(!ssid){addLog('Enter Wi-Fi SSID');return;}
+  if(usbPort){await writeUsb(`WIFI:${ssid},${pass}\n`);addLog('Sent Wi-Fi config over USB');return;}
+  try{
+    const r=await fetch(`${baseUrl()}/api/wifi?ssid=${encodeURIComponent(ssid)}&pass=${encodeURIComponent(pass)}`,{method:'POST'});
+    const d=await r.json();
+    addLog('Wi-Fi -> '+(d.message||'Saved'));
+  }catch(e){addLog('Wi-Fi save failed');}
+}
+
+async function clearWifi(){
+  if(usbPort){await writeUsb('WIFI:\n');addLog('Cleared Wi-Fi over USB');return;}
+  try{
+    const r=await fetch(`${baseUrl()}/api/wifi?ssid=&pass=`,{method:'POST'});
+    const d=await r.json();
+    addLog('Wi-Fi -> '+(d.message||'AP Only'));
+  }catch(e){addLog('Wi-Fi clear failed');}
+}
+
 function applyData(d){
+  lastSnap=d;
+  if(d.cloud)renderCloudUI(d.cloud);
+  const staEl=document.getElementById('staInfo');
+  if(staEl)staEl.textContent=d.wifi_sta?`Connected (${d.sta_ssid} @ ${d.sta_ip})`:(d.sta_ssid?`Connecting to ${d.sta_ssid}...`:'AP Only');
   if(d.usb_ok===false){
     setConnUI(false,'USB Disconnected');
     resetUIDisconnected(d.event||'ESP8266 disconnected','Plug in ESP8266 ');
@@ -345,6 +548,20 @@ function applyData(d){
     document.getElementById('evt').textContent=d.event;
     if(d.event!==lastEvent){lastEvent=d.event;addLog(d.event);}
   }
+  if(usbPort&&!d.wifi_sta){
+    const elapsed=(Date.now()-webLastUpload)/1000;
+    const nextIn=webCloudAuto&&webLastUpload>0?Math.max(0,Math.ceil(16-elapsed)):0;
+    renderCloudUI({
+      enabled:webCloudAuto,
+      last_entry_id:webLastEntry,
+      upload_count:webUploadCount,
+      next_upload_in:nextIn,
+      status_text:webCloudAuto?(webLastEntry?'Uploaded entry #'+webLastEntry:'Web Serial sync ready'):'Auto-upload paused'
+    });
+    if(webCloudAuto&&(webLastUpload===0||elapsed>=16||(webLastMode!==null&&webLastMode!==d.mode&&elapsed>=15.2))){
+      uploadDirectToThingSpeak(d,false);
+    }
+  }
 }
 async function poll(manual){
   if(!pollingActive)return;
@@ -359,6 +576,7 @@ async function poll(manual){
   }
 }
 startHttp();
+loadCloudHistory();
 </script>
 </body>
 </html>
@@ -483,20 +701,179 @@ void updateLcdText(unsigned long now) {
   }
 }
 
+String jsonEsc(const String& s) {
+  String out;
+  out.reserve(s.length() + 4);
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '"' || c == '\\') { out += '\\'; out += c; }
+    else if (c == '\n') out += ' ';
+    else if (c >= 32) out += c;
+  }
+  return out;
+}
+
+String urlEncode(const String& s) {
+  String out;
+  const char* hex = "0123456789ABCDEF";
+  for (size_t i = 0; i < s.length(); i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+      out += (char)c;
+    } else if (c == ' ') {
+      out += '+';
+    } else {
+      out += '%';
+      out += hex[(c >> 4) & 0xF];
+      out += hex[c & 0xF];
+    }
+  }
+  return out;
+}
+
+void saveWifiEeprom() {
+  EEPROM.begin(128);
+  EEPROM.write(0, 0x57);
+  EEPROM.write(1, 0x54);
+  for (int i = 0; i < 33; i++) EEPROM.write(2 + i, i < (int)staSsid.length() ? (uint8_t)staSsid[i] : 0);
+  for (int i = 0; i < 65; i++) EEPROM.write(35 + i, i < (int)staPass.length() ? (uint8_t)staPass[i] : 0);
+  EEPROM.commit();
+}
+
+void loadWifiEeprom() {
+  EEPROM.begin(128);
+  if (EEPROM.read(0) == 0x57 && EEPROM.read(1) == 0x54) {
+    char sb[34] = {0}, pb[66] = {0};
+    for (int i = 0; i < 32; i++) sb[i] = (char)EEPROM.read(2 + i);
+    for (int i = 0; i < 64; i++) pb[i] = (char)EEPROM.read(35 + i);
+    staSsid = String(sb);
+    staPass = String(pb);
+  }
+  if (!staSsid.length() && strlen(DEFAULT_STA_SSID) > 0) {
+    staSsid = String(DEFAULT_STA_SSID);
+    staPass = String(DEFAULT_STA_PASS);
+  }
+}
+
+String configureWifiSta(const String& ssid, const String& pass, bool save) {
+  staSsid = ssid;
+  staSsid.trim();
+  staPass = pass;
+  if (staSsid.length() > 32) staSsid = staSsid.substring(0, 32);
+  if (staPass.length() > 64) staPass = staPass.substring(0, 64);
+  if (save) saveWifiEeprom();
+
+  if (!staSsid.length()) {
+    WiFi.disconnect(false);
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(AP_SSID, AP_PASS);
+    cloudStatus = "Wi-Fi AP only (use live_bridge.py or set Wi-Fi)";
+    return "Switched to AP Only";
+  }
+
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAP(AP_SSID, AP_PASS);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(staSsid.c_str(), staPass.c_str());
+  cloudStatus = "Connecting to " + staSsid + "...";
+  return "Connecting to " + staSsid;
+}
+
+String buildCloudJson() {
+  bool staOk = (WiFi.status() == WL_CONNECTED);
+  int nextIn = 0;
+  if (staOk && cloudEnabled && cloudHasUploaded) {
+    unsigned long el = millis() - lastCloudMs;
+    if (el < TS_AUTO_MS) nextIn = (int)((TS_AUTO_MS - el + 999) / 1000);
+  }
+  return "{\"enabled\":" + String(cloudEnabled ? "true" : "false") +
+         ",\"source\":\"esp8266\",\"channel_id\":\"" + String(TS_CHANNEL_ID) +
+         "\",\"channel_url\":\"" + String(TS_CHANNEL_URL) +
+         "\",\"interval_sec\":" + String((int)(TS_AUTO_MS / 1000)) +
+         ",\"last_entry_id\":" + (lastEntryId > 0 ? String(lastEntryId) : String("null")) +
+         ",\"upload_count\":" + String(cloudCount) +
+         ",\"next_upload_in\":" + String(nextIn) +
+         ",\"esp_sta\":" + String(staOk ? "true" : "false") +
+         ",\"status_text\":\"" + jsonEsc(cloudStatus) + "\"}";
+}
+
+bool uploadThingSpeak(bool force, String& outMsg) {
+  if (WiFi.status() != WL_CONNECTED) {
+    outMsg = staSsid.length() ? ("Waiting for Wi-Fi: " + staSsid) : "No router Wi-Fi configured (use live_bridge.py)";
+    cloudStatus = outMsg;
+    return false;
+  }
+  unsigned long now = millis();
+  if (cloudHasUploaded && (now - lastCloudMs) < TS_MIN_MS) {
+    unsigned long waitS = (TS_MIN_MS - (now - lastCloudMs) + 999) / 1000;
+    outMsg = "ThingSpeak 15s limit: wait " + String(waitS) + "s";
+    if (force) cloudStatus = outMsg;
+    return false;
+  }
+
+  String body = "api_key=" + String(TS_WRITE_KEY);
+  body += "&field1=" + String(mq2Raw);
+  body += "&field2=" + (distCm >= 0.0f ? String(distCm, 1) : String("-1"));
+  if (dhtOk) {
+    body += "&field3=" + String(tempC, 1);
+    body += "&field4=" + String(humPct, 1);
+  }
+  body += "&field5=" + String((int)mode);
+  String st = String(modeName(mode)) + " | D=" + (distCm >= 0.0f ? (String(distCm, 1) + "cm") : "--") +
+              " | Gas=" + String(mq2Raw) + " | " + eventText;
+  body += "&status=" + urlEncode(st);
+
+  WiFiClient client;
+  HTTPClient http;
+  http.setTimeout(1500);
+  if (!http.begin(client, "http://api.thingspeak.com/update")) {
+    outMsg = "Cloud HTTP init failed";
+    cloudStatus = outMsg;
+    return false;
+  }
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+  int code = http.POST(body);
+  String resp = http.getString();
+  resp.trim();
+  http.end();
+
+  long id = resp.toInt();
+  if (code == 200 && id > 0) {
+    lastCloudMs = millis();
+    cloudHasUploaded = true;
+    lastEntryId = id;
+    cloudCount++;
+    lastCloudMode = mode;
+    outMsg = "Uploaded entry #" + String(id);
+    cloudStatus = outMsg;
+    Serial.printf("[CLOUD] %s\n", outMsg.c_str());
+    return true;
+  }
+  outMsg = "ThingSpeak error (HTTP " + String(code) + ", resp=" + resp + ")";
+  cloudStatus = outMsg;
+  Serial.printf("[CLOUD] %s\n", outMsg.c_str());
+  return false;
+}
+
 String buildStatusJson() {
   unsigned long now = millis(), el = now - bootMs;
   int wUp = el < 20000UL ? (int)((20000UL - el + 999) / 1000) : 0;
   int wrn = (mode == WARNING && now >= warnMs && now - warnMs < 10000UL) ? (int)((10000UL - (now - warnMs) + 999) / 1000) : 0;
+  bool staOk = (WiFi.status() == WL_CONNECTED);
   return "{\"mode\":\"" + String(modeName(mode)) + "\",\"dist\":" + String(distCm, 1) +
          ",\"gas\":" + String(mq2Raw) + ",\"warmup\":" + String(wUp) +
          ",\"warn\":" + String(wrn) + ",\"dht\":" + String(dhtOk ? "true" : "false") +
          ",\"temp\":" + String(dhtOk ? tempC : 0.0f, 1) + ",\"hum\":" + String(dhtOk ? humPct : 0.0f, 1) +
          ",\"lcd\":\"" + (lcdAddr ? ("0x" + String(lcdAddr, HEX)) : "None") +
-         "\",\"lcd1\":\"" + String(lcd1) + "\",\"lcd2\":\"" + String(lcd2) +
+         "\",\"lcd1\":\"" + jsonEsc(String(lcd1)) + "\",\"lcd2\":\"" + jsonEsc(String(lcd2)) +
          "\",\"grn\":" + String(grnOn ? "true" : "false") +
          ",\"red\":" + String(redOn ? "true" : "false") +
          ",\"buz\":" + String(buzOn ? "true" : "false") +
-         ",\"event\":\"" + eventText + "\"}";
+         ",\"wifi_sta\":" + String(staOk ? "true" : "false") +
+         ",\"sta_ssid\":\"" + jsonEsc(staSsid) +
+         "\",\"sta_ip\":\"" + (staOk ? WiFi.localIP().toString() : String("")) +
+         "\",\"cloud\":" + buildCloudJson() +
+         ",\"event\":\"" + jsonEsc(eventText) + "\"}";
 }
 
 void setup() {
@@ -520,14 +897,39 @@ void setup() {
     delay(1200); lcd->clear();
   }
 
-  WiFi.mode(WIFI_AP);
-  WiFi.softAP(AP_SSID, AP_PASS);
+  loadWifiEeprom();
+  configureWifiSta(staSsid, staPass, false);
+
   server.enableCORS(true);
   server.on("/", HTTP_GET, []() { server.send_P(200, "text/html", INDEX_HTML); });
   server.on("/api/status", HTTP_GET, []() { server.send(200, "application/json", buildStatusJson()); });
   server.on("/api/pin", HTTP_POST, []() {
     String msg = checkPin(server.arg("code"));
-    server.send(200, "application/json", "{\"message\":\"" + msg + "\"}");
+    server.send(200, "application/json", "{\"message\":\"" + jsonEsc(msg) + "\"}");
+  });
+  server.on("/api/wifi", HTTP_POST, []() {
+    String msg = configureWifiSta(server.arg("ssid"), server.arg("pass"), true);
+    server.send(200, "application/json", "{\"ok\":true,\"message\":\"" + jsonEsc(msg) + "\"}");
+  });
+  server.on("/api/cloud/upload", HTTP_POST, []() {
+    String msg;
+    bool ok = uploadThingSpeak(true, msg);
+    server.send(200, "application/json",
+                "{\"ok\":" + String(ok ? "true" : "false") +
+                ",\"entry_id\":" + (lastEntryId > 0 ? String(lastEntryId) : String("null")) +
+                ",\"message\":\"" + jsonEsc(msg) +
+                "\",\"cloud\":" + buildCloudJson() + "}");
+  });
+  server.on("/api/cloud/toggle", HTTP_POST, []() {
+    String arg = server.arg("enabled");
+    if (arg == "1" || arg == "true") cloudEnabled = true;
+    else if (arg == "0" || arg == "false") cloudEnabled = false;
+    else cloudEnabled = !cloudEnabled;
+    String msg = cloudEnabled ? "Auto-upload enabled" : "Auto-upload paused";
+    cloudStatus = msg;
+    server.send(200, "application/json",
+                "{\"ok\":true,\"enabled\":" + String(cloudEnabled ? "true" : "false") +
+                ",\"message\":\"" + msg + "\",\"cloud\":" + buildCloudJson() + "}");
   });
   server.begin();
 
@@ -544,15 +946,35 @@ void loop() {
       rxLine.trim();
       if (rxLine.equalsIgnoreCase("JSON")) Serial.println(buildStatusJson());
       else if (rxLine.equalsIgnoreCase("STATUS")) Serial.printf("Mode=%s Dist=%.1f Gas=%d\n", modeName(mode), distCm, mq2Raw);
-      else if (rxLine.startsWith("PIN:")) Serial.println(checkPin(rxLine.substring(4)));
+      else if (rxLine.equalsIgnoreCase("CLOUD")) {
+        String msg;
+        uploadThingSpeak(true, msg);
+        Serial.println(msg);
+      } else if (rxLine.startsWith("WIFI:")) {
+        String rest = rxLine.substring(5);
+        int comma = rest.indexOf(',');
+        if (comma < 0) Serial.println(configureWifiSta(rest, "", true));
+        else Serial.println(configureWifiSta(rest.substring(0, comma), rest.substring(comma + 1), true));
+      } else if (rxLine.equalsIgnoreCase("HELP")) {
+        Serial.println("Commands: 7777# | PIN:7777 | STATUS | JSON | CLOUD | WIFI:SSID,PASS");
+      } else if (rxLine.startsWith("PIN:")) Serial.println(checkPin(rxLine.substring(4)));
       else if (rxLine.endsWith("#")) Serial.println(checkPin(rxLine.substring(0, rxLine.length() - 1)));
       rxLine = "";
-    } else if (rxLine.length() < 20) rxLine += c;
+    } else if (rxLine.length() < 120) rxLine += c;
   }
 
   updateSensors(now);
   updateOutputs(now);
   updateLcdText(now);
+
+  if (cloudEnabled && WiFi.status() == WL_CONNECTED) {
+    bool modeChanged = cloudHasUploaded && (mode != lastCloudMode) && (now - lastCloudMs >= TS_MIN_MS);
+    if (!cloudHasUploaded || modeChanged || (now - lastCloudMs >= TS_AUTO_MS)) {
+      String msg;
+      uploadThingSpeak(false, msg);
+    }
+  }
+
   if (now - tLog >= 2000UL) {
     tLog = now;
     Serial.printf("[LOG] %s | D=%.1fcm | T=%.1fC H=%.0f%% | Gas=%d\n", modeName(mode), distCm, tempC, humPct, mq2Raw);

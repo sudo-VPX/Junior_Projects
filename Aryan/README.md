@@ -8,7 +8,8 @@ pip install -r requirements.txt
 > **Board Used:** ESP8266 (NodeMCU 1.0 / ESP-12E Module)  
 > **Default PIN:** `7777`  
 > **Web Control Wi-Fi:** Connect to **`Watchtower_Team3`** (password: **`12345678`**) and open **`http://192.168.4.1`**  
-> **USB Live Bridge (PC):** Run `pip install -r requirements.txt` then `python live_bridge.py` (auto-opens `http://localhost:8080`)
+> **USB Live Bridge (PC):** Run `pip install -r requirements.txt` then `python live_bridge.py` (auto-opens `http://localhost:8080`)  
+> **ThingSpeak Cloud Channel:** [`3606277` (`watchtower`)](https://thingspeak.mathworks.com/channels/3606277/private_show) (auto-uploads every 16s)
 
 ---
 
@@ -122,5 +123,30 @@ An ESP8266-based multi-sensor security & safety monitor:
 5. You can also control/monitor via **Serial Monitor (`115200` baud)**:
    - `7777#` or `PIN:7777` — Submit PIN
    - `STATUS` — Print current mode, sensor values, LCD address, and AP IP
-   - `SCAN` — Scan `D1`/`D2` I2C bus for the LCD address
+   - `JSON` — Print full JSON telemetry snapshot
+   - `CLOUD` — Trigger an immediate ThingSpeak cloud upload (when Wi-Fi Station is connected)
+   - `WIFI:SSID,PASS` — Connect ESP8266 directly to a router/hotspot (saved in EEPROM; send `WIFI:` to revert to AP Only)
    - `HELP` — List commands
+
+---
+
+## ThingSpeak Cloud Upload (`Channel 3606277`)
+
+Live telemetry uploads automatically to **[ThingSpeak Channel 3606277](https://thingspeak.mathworks.com/channels/3606277/private_show)** every **16 seconds** (and on mode changes after the 15s ThingSpeak rate-limit window) through any of these three paths:
+
+1. **PC USB Live Bridge (`live_bridge.py`)** — Plug the ESP8266 into your PC via USB and run `python live_bridge.py`. The PC bridge uploads live data automatically to ThingSpeak and shows upload status + recent feed entries in `http://localhost:8080`.
+2. **Web Serial (`index.html`)** — Open `index.html` in Chrome/Edge, click **USB Serial**, and the browser uploads directly to ThingSpeak.
+3. **Direct ESP8266 Wi-Fi (Optional, no PC needed)** — Open **Direct ESP8266 Wi-Fi Uplink** on the dashboard (or send `WIFI:SSID,PASS` over Serial, or set `DEFAULT_STA_SSID`/`DEFAULT_STA_PASS` in `ProJect_ESP8266.ino`) so the ESP8266 uploads directly to ThingSpeak over Wi-Fi while keeping the `Watchtower_Team3` AP active.
+
+### ThingSpeak Channel Field Mapping
+
+In **ThingSpeak → Channel 3606277 → Channel Settings**, enable **Fields 1–5** with these labels:
+
+| Field | Sensor / Telemetry | Notes |
+| :---: | :--- | :--- |
+| `field1` | **Gas / Smoke (ADC)** | MQ-2 raw reading (`0–1023`, Fire ≥ `450`) |
+| `field2` | **Distance (cm)** | HC-SR04 ultrasonic reading (`-1` if out of range) |
+| `field3` | **Temperature (°C)** | DHT22 temperature (sent when sensor is ready) |
+| `field4` | **Humidity (%)** | DHT22 relative humidity (sent when sensor is ready) |
+| `field5` | **Mode Code** | `0`=DISARMED, `1`=ARMED, `2`=WARNING, `3`=INTRUSION, `4`=FIRE |
+| `status` | **Status Summary** | Mode, sensor values, and latest event text |
