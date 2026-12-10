@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Radar GUI</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-theme="emerald">
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-emblem" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="28" height="28">
+            <circle cx="18" cy="18" r="15" fill="none" stroke="currentColor" stroke-width="1.6" opacity="0.45"/>
+            <circle cx="18" cy="18" r="9" fill="none" stroke="currentColor" stroke-width="1.2" opacity="0.55"/>
+            <line x1="18" y1="18" x2="29" y2="9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="18" cy="18" r="2.5" fill="currentColor"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">RADAR GUI</div>
+          <div class="brand-sub">ESP8266 • HC-SR04 ULTRASONIC • SERVO</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div id="statusBadge" class="status-badge status-idle">
+          <span class="status-dot"></span>
+          <span id="statusText">DISCONNECTED</span>
+        </div>
+
+        <button id="btnSimulate" class="btn btn-ghost" title="Toggle built-in radar simulation">
+          <span class="btn-icon">◎</span>
+          <span>Simulate</span>
+        </button>
+
+        <button id="btnAudio" class="btn btn-ghost" title="Toggle sonar proximity ping audio">
+          <span class="btn-icon" id="audioIcon">🔊</span>
+          <span id="audioLabel">Sound: ON</span>
+        </button>
+
+        <button id="btnSnapshot" class="btn btn-ghost" title="Save radar image snapshot">
+          <span class="btn-icon">📷</span>
+          <span>Snapshot</span>
+        </button>
+
+        <button id="btnWiring" class="btn btn-accent-outline" title="View ESP8266 wiring &amp; upload instructions">
+          <span>⚡ Wiring Guide</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Left: Radar Scope & Telemetry Strip -->
+      <section class="scope-pane">
+        <div class="scope-frame">
+          <div class="scope-overlay-top">
+            <span id="cursorReadout" class="mono-chip">CURSOR: --° / -- cm</span>
+            <span id="fpsReadout" class="mono-chip">RATE: 0 Hz</span>
+          </div>
+          <canvas id="radarCanvas"></canvas>
+          <div class="scope-scanlines" aria-hidden="true"></div>
+        </div>
+
+        <!-- Bottom Live Telemetry Strip -->
+        <div class="telemetry-strip">
+          <div class="tele-card">
+            <div class="tele-label">BEAM ANGLE</div>
+            <div class="tele-value" id="valAngle">090°</div>
+          </div>
+          <div class="tele-card">
+            <div class="tele-label">DISTANCE</div>
+            <div class="tele-value" id="valDistance">-- cm</div>
+          </div>
+          <div class="tele-card">
+            <div class="tele-label">CLOSEST ECHO</div>
+            <div class="tele-value" id="valClosest">-- cm</div>
+          </div>
+          <div class="tele-card tele-card-wide">
+            <div class="tele-label">TARGET STATUS</div>
+            <div class="tele-value tele-status" id="valStatus">STANDBY</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Control Sidebar -->
+      <aside class="sidebar">
+        <!-- Serial Connection -->
+        <div class="panel">
+          <div class="panel-header">
+            <span>SERIAL LINK</span>
+            <button id="btnRefreshPorts" class="btn-mini" title="Refresh COM ports">↻ Scan</button>
+          </div>
+          <div class="panel-body">
+            <div class="field">
+              <label for="selectPort">COM Port</label>
+              <select id="selectPort">
+                <option value="">Scanning ports...</option>
+              </select>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="selectBaud">Baud Rate</label>
+                <select id="selectBaud">
+                  <option value="9600" selected>9600</option>
+                  <option value="115200">115200</option>
+                  <option value="57600">57600</option>
+                  <option value="38400">38400</option>
+                </select>
+              </div>
+              <div class="field field-btn-align">
+                <button id="btnConnect" class="btn btn-primary full-width">Connect</button>
+              </div>
+            </div>
+            <div id="serialNote" class="hint-text">Connect your ESP8266 via USB or click Simulate to preview.</div>
+          </div>
+        </div>
+
+        <!-- Servo & Sweep Controls -->
+        <div class="panel">
+          <div class="panel-header">
+            <span>SERVO &amp; SWEEP</span>
+            <button id="btnPause" class="btn-mini">⏸ Pause</button>
+          </div>
+          <div class="panel-body">
+            <div class="field">
+              <label>Sweep Speed</label>
+              <div class="segmented" id="speedGroup">
+                <button data-speed="SLOW" class="seg-btn">Slow</button>
+                <button data-speed="NORMAL" class="seg-btn active">Normal</button>
+                <button data-speed="FAST" class="seg-btn">Fast</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Sweep Arc</label>
+              <div class="segmented" id="arcGroup">
+                <button data-arc="15,165" class="seg-btn active">15° – 165°</button>
+                <button data-arc="0,180" class="seg-btn">0° – 180°</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <div class="label-row">
+                <label for="manualAngleSlider">Manual Aim</label>
+                <span id="manualAngleLabel" class="mono-val">90°</span>
+              </div>
+              <div class="aim-row">
+                <input id="manualAngleSlider" type="range" min="0" max="180" value="90" />
+                <button id="btnAutoSweep" class="btn-mini" title="Return to automatic sweeping">Auto</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Radar Display Settings -->
+        <div class="panel">
+          <div class="panel-header">
+            <span>SCOPE SETTINGS</span>
+            <button id="btnClearBlips" class="btn-mini">Clear</button>
+          </div>
+          <div class="panel-body">
+            <div class="field">
+              <div class="label-row">
+                <label for="selectMaxRange">Max Range</label>
+                <label class="inline-check">
+                  <input type="checkbox" id="chkFlip" />
+                  <span>Flip 0°↔180°</span>
+                </label>
+              </div>
+              <select id="selectMaxRange">
+                <option value="40" selected>40 cm (Desk / Short)</option>
+                <option value="80">80 cm (Tabletop)</option>
+                <option value="150">150 cm (Room)</option>
+                <option value="300">300 cm (Long)</option>
+                <option value="400">400 cm (Max HC-SR04)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <div class="label-row">
+                <label for="alertRangeSlider">Proximity Alert Zone</label>
+                <span id="alertRangeLabel" class="mono-val">20 cm</span>
+              </div>
+              <input id="alertRangeSlider" type="range" min="4" max="40" value="20" />
+            </div>
+
+            <div class="field">
+              <label>Phosphor Theme</label>
+              <div class="segmented" id="themeGroup">
+                <button data-theme="emerald" class="seg-btn active">Emerald</button>
+                <button data-theme="amber" class="seg-btn">Amber</button>
+                <button data-theme="cyan" class="seg-btn">Cyan</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Detection Log -->
+        <div class="panel panel-log">
+          <div class="panel-header">
+            <span>DETECTION LOG</span>
+            <button id="btnClearLog" class="btn-mini">Clear</button>
+          </div>
+          <div class="log-list" id="logList">
+            <div class="log-empty">No proximity events logged yet.</div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Wiring Guide Modal -->
+  <div id="wiringModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="wiringTitle">
+    <div class="modal-backdrop" id="wiringBackdrop"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="wiringTitle">ESP8266 + HC-SR04 + Servo Wiring</h2>
+      <button id="btnCloseWiring" class="btn-mini">✕ Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="wiring-diagram">
+          <svg viewBox="0 0 640 250" width="100%" height="auto">
+            <!-- ESP8266 Box -->
+            <rect x="20" y="25" width="210" height="200" rx="10" fill="#0f231e" stroke="#22d38a" stroke-width="2"/>
+            <text x="125" y="52" text-anchor="middle" fill="#a7f3d0" font-size="14" font-weight="bold" font-family="monospace">ESP8266 (NodeMCU/D1)</text>
+            <text x="125" y="70" text-anchor="middle" fill="#6ee7b7" font-size="11" font-family="monospace">USB → PC (9600 baud)</text>
+
+            <!-- Pins on ESP8266 -->
+            <circle cx="215" cy="95" r="5" fill="#fbbf24"/><text x="202" y="99" text-anchor="end" fill="#e2e8f0" font-size="11" font-family="monospace">VIN / 5V</text>
+            <circle cx="215" cy="120" r="5" fill="#94a3b8"/><text x="202" y="124" text-anchor="end" fill="#e2e8f0" font-size="11" font-family="monospace">GND</text>
+            <circle cx="215" cy="150" r="5" fill="#38bdf8"/><text x="202" y="154" text-anchor="end" fill="#e2e8f0" font-size="11" font-family="monospace">D5 (GPIO14)</text>
+            <circle cx="215" cy="178" r="5" fill="#34d399"/><text x="202" y="182" text-anchor="end" fill="#e2e8f0" font-size="11" font-family="monospace">D6 (GPIO12)</text>
+            <circle cx="215" cy="203" r="5" fill="#f472b6"/><text x="202" y="207" text-anchor="end" fill="#e2e8f0" font-size="11" font-family="monospace">D7 (GPIO13)</text>
+
+            <!-- Servo Box -->
+            <rect x="400" y="22" width="220" height="92" rx="10" fill="#131c24" stroke="#38bdf8" stroke-width="2"/>
+            <text x="510" y="45" text-anchor="middle" fill="#bae6fd" font-size="13" font-weight="bold" font-family="monospace">SERVO MOTOR (SG90)</text>
+            <circle cx="415" cy="64" r="4.5" fill="#fbbf24"/><text x="426" y="68" fill="#fde68a" font-size="11" font-family="monospace">VCC (Red) → 5V / VIN</text>
+            <circle cx="415" cy="82" r="4.5" fill="#94a3b8"/><text x="426" y="86" fill="#cbd5e1" font-size="11" font-family="monospace">GND (Brown) → GND</text>
+            <circle cx="415" cy="100" r="4.5" fill="#38bdf8"/><text x="426" y="104" fill="#7dd3fc" font-size="11" font-family="monospace">SIG → D5 (GPIO14)</text>
+
+            <!-- HC-SR04 Box -->
+            <rect x="400" y="130" width="220" height="104" rx="10" fill="#171b26" stroke="#34d399" stroke-width="2"/>
+            <text x="510" y="152" text-anchor="middle" fill="#a7f3d0" font-size="13" font-weight="bold" font-family="monospace">HC-SR04 ULTRASONIC</text>
+            <circle cx="415" cy="170" r="4.5" fill="#fbbf24"/><text x="426" y="174" fill="#fde68a" font-size="11" font-family="monospace">VCC → 5V / VIN</text>
+            <circle cx="415" cy="188" r="4.5" fill="#34d399"/><text x="426" y="192" fill="#6ee7b7" font-size="11" font-family="monospace">TRIG → D6 (GPIO12)</text>
+            <circle cx="415" cy="206" r="4.5" fill="#f472b6"/><text x="426" y="210" fill="#f9a8d4" font-size="11" font-family="monospace">ECHO → D7 (3.3V div)</text>
+            <circle cx="415" cy="224" r="4.5" fill="#94a3b8"/><text x="426" y="228" fill="#cbd5e1" font-size="11" font-family="monospace">GND → GND</text>
+
+            <!-- Wires -->
+            <path d="M220,95 C310,95 310,64 410,64" fill="none" stroke="#fbbf24" stroke-width="2" opacity="0.85"/>
+            <path d="M220,95 C315,95 315,170 410,170" fill="none" stroke="#fbbf24" stroke-width="2" stroke-dasharray="4 3" opacity="0.75"/>
+            <path d="M220,120 C295,120 295,82 410,82" fill="none" stroke="#94a3b8" stroke-width="2" opacity="0.85"/>
+            <path d="M220,120 C300,120 300,224 410,224" fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="4 3" opacity="0.75"/>
+            <path d="M220,150 C325,150 325,100 410,100" fill="none" stroke="#38bdf8" stroke-width="2.2"/>
+            <path d="M220,178 C335,178 335,188 410,188" fill="none" stroke="#34d399" stroke-width="2.2"/>
+            <path d="M220,203 C345,203 345,206 410,206" fill="none" stroke="#f472b6" stroke-width="2.2"/>
+          </svg>
+        </div>
+
+        <ol class="setup-steps">
+          <li>Mount the <strong>HC-SR04</strong> ultrasonic sensor firmly on top of the <strong>Servo horn</strong>.</li>
+          <li>Wire the pins as shown above (Servo Signal → <code>D5 / GPIO14</code>, Trig → <code>D6 / GPIO12</code>, Echo → <code>D7 / GPIO13</code> via 1kΩ/2kΩ 3.3V divider if using a 5V HC-SR04).</li>
+          <li>Open <code>arduino/Radar_ESP8266/Radar_ESP8266.ino</code> in Arduino IDE, select your <strong>ESP8266</strong> board &amp; COM port, and click <strong>Upload</strong>.</li>
+          <li>Close the Arduino Serial Monitor (so the COM port is free), then click <strong>Connect</strong> in Radar GUI.</li>
+        </ol>
+
+        <div class="modal-footer">
+          <button id="btnOpenSketch" class="btn btn-primary">Open Radar_ESP8266.ino</button>
+          <button id="btnOpenFolder" class="btn btn-ghost">Open Project Folder</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
