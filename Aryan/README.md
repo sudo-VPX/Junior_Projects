@@ -1,5 +1,5 @@
 ``` bash
- pip install -r requirements.tx 
+pip install -r requirements.txt
 ```
 
 # Multi-Sensor Smart Security and Safety Monitor (`ProJect_ESP8266`)
