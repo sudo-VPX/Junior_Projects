@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESP Smart Home</title>
+  <link rel="stylesheet" href="/Style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">🏠</div>
+        <div>
+          <h1>ESP Smart Home</h1>
+          <p class="subtitle">Hotspot: <strong>ESP</strong> &bull; 192.168.4.1</p>
+        </div>
+      </div>
+      <span class="pill online" id="connPill"><span class="dot"></span> Live</span>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="dashboard">Dashboard</button>
+      <button class="tab" data-tab="automation">Automation</button>
+      <button class="tab" data-tab="wiring">Pinout</button>
+    </nav>
+
+    <!-- DASHBOARD -->
+    <section class="tab-panel active" id="tab-dashboard">
+      <div class="sensor-grid">
+        <div class="card sensor">
+          <div class="label">Temperature</div>
+          <div class="metric" id="tempVal">-- &deg;C</div>
+          <div class="submetric" id="tempHint">DHT11</div>
+        </div>
+
+        <div class="card sensor">
+          <div class="label">Humidity</div>
+          <div class="metric" id="humVal">-- %</div>
+          <div class="progress-wrap"><div class="progress-bar" id="humBar"></div></div>
+        </div>
+
+        <div class="card sensor">
+          <div class="label">Light Level</div>
+          <div class="metric" id="lightVal">-- %</div>
+          <div class="submetric" id="lightDesc">--</div>
+        </div>
+
+        <div class="card sensor">
+          <div class="label">Motion (PIR)</div>
+          <div class="metric motion-text" id="motionVal">Clear</div>
+          <div class="submetric" id="motionHint">BS312 Sensor</div>
+        </div>
+      </div>
+
+      <div class="control-grid">
+        <div class="card control">
+          <div class="ctrl-header">
+            <div>
+              <h3>12V Fan</h3>
+              <span class="pin-tag">Relay &bull; D1</span>
+            </div>
+            <span class="status-badge" id="fanBadge">OFF</span>
+          </div>
+          <button class="btn" id="fanBtn" onclick="sendAction('fan')">Turn ON</button>
+          <div class="ctrl-footer">
+            <span>Auto &ge; <span id="fanThreshLbl">28</span>&deg;C</span>
+            <button class="chip" id="autoTempChip" onclick="sendAction('autotemp')">AUTO: ON</button>
+          </div>
+        </div>
+
+        <div class="card control">
+          <div class="ctrl-header">
+            <div>
+              <h3>Blue LED</h3>
+              <span class="pin-tag">Pin D6</span>
+            </div>
+            <span class="status-badge" id="blueBadge">OFF</span>
+          </div>
+          <button class="btn" id="blueBtn" onclick="sendAction('blue')">Turn ON</button>
+          <div class="ctrl-footer">
+            <span>Light Off &rarr; ON</span>
+            <button class="chip" id="autoLightChip1" onclick="sendAction('autolight')">AUTO: ON</button>
+          </div>
+        </div>
+
+        <div class="card control">
+          <div class="ctrl-header">
+            <div>
+              <h3>Yellow LED</h3>
+              <span class="pin-tag">Pin D7</span>
+            </div>
+            <span class="status-badge" id="yellowBadge">OFF</span>
+          </div>
+          <button class="btn" id="yellowBtn" onclick="sendAction('yellow')">Turn ON</button>
+          <div class="ctrl-footer">
+            <span>Temp &lt; <span id="yellowThreshLbl">28</span>&deg;C / Dark</span>
+            <button class="chip" id="autoLightChip2" onclick="sendAction('autolight')">AUTO: ON</button>
+          </div>
+        </div>
+
+        <div class="card control">
+          <div class="ctrl-header">
+            <div>
+              <h3>Buzzer</h3>
+              <span class="pin-tag">Pin D8</span>
+            </div>
+            <span class="status-badge" id="buzzBadge">OFF</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn" id="buzzBtn" onclick="sendAction('buzzer')">Sound</button>
+            <button class="btn secondary" onclick="sendAction('beep')">Beep</button>
+          </div>
+          <div class="ctrl-footer">
+            <span>Motion &rarr; Beeps</span>
+            <button class="chip" id="autoMotionChip" onclick="sendAction('automotion')">AUTO: ON</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="quick-bar">
+        <button class="btn secondary" onclick="sendAction('all_off')">All OFF (Manual)</button>
+        <button class="btn secondary" onclick="sendAction('auto_all')">Enable All Auto</button>
+      </div>
+    </section>
+
+    <!-- AUTOMATION -->
+    <section class="tab-panel" id="tab-automation">
+      <div class="auto-stack">
+        <div class="card setting-card">
+          <div class="ctrl-header">
+            <div>
+              <h3>Temperature Rule</h3>
+              <p class="submetric">Temp &ge; threshold &rarr; <strong>Fan ON</strong> &bull; Temp &lt; threshold &rarr; <strong>Yellow LED ON</strong></p>
+            </div>
+            <button class="chip" id="autoTempBtn2" onclick="sendAction('autotemp')">ON</button>
+          </div>
+          <div class="setting-row">
+            <label for="tempThreshInput">Selected Temp: <strong id="tempThreshVal">28</strong> &deg;C</label>
+            <input type="range" id="tempThreshInput" min="15" max="42" value="28"
+              oninput="document.getElementById('tempThreshVal').innerText=this.value"
+              onchange="saveConfig('temp', this.value)" />
+          </div>
+        </div>
+
+        <div class="card setting-card">
+          <div class="ctrl-header">
+            <div>
+              <h3>Light Rule (LDR)</h3>
+              <p class="submetric">When light is off / dark (&lt; threshold) &rarr; <strong>Both LEDs ON</strong></p>
+            </div>
+            <button class="chip" id="autoLightBtn2" onclick="sendAction('autolight')">ON</button>
+          </div>
+          <div class="setting-row">
+            <label for="lightThreshInput">Dark Threshold: <strong id="lightThreshVal">35</strong> %</label>
+            <input type="range" id="lightThreshInput" min="5" max="90" value="35"
+              oninput="document.getElementById('lightThreshVal').innerText=this.value"
+              onchange="saveConfig('light', this.value)" />
+          </div>
+          <div class="ctrl-footer">
+            <span>If Bright/Dark looks reversed on your LDR module</span>
+            <button class="chip" id="invertLdrBtn" onclick="sendAction('invertldr')">Invert LDR: OFF</button>
+          </div>
+        </div>
+
+        <div class="card setting-card">
+          <div class="ctrl-header">
+            <div>
+              <h3>Motion Rule (PIR)</h3>
+              <p class="submetric">When BS312 detects motion &rarr; <strong>Buzzer Beeps</strong></p>
+            </div>
+            <button class="chip" id="autoMotionBtn2" onclick="sendAction('automotion')">ON</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PINOUT -->
+    <section class="tab-panel" id="tab-wiring">
+      <div class="card">
+        <h3>Hardware Pinout</h3>
+        <table class="pin-table">
+          <thead>
+            <tr><th>Component</th><th>ESP Pin</th><th>Wiring</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>DHT11 Module</td><td>D2 (GPIO4)</td><td>VCC &rarr; 3.3V, GND &rarr; GND</td></tr>
+            <tr><td>LDR Module (AO)</td><td>A0</td><td>VCC &rarr; 3.3V, GND &rarr; GND</td></tr>
+            <tr><td>BS312 PIR</td><td>D5 (GPIO14)</td><td>+ &rarr; 3.3V, - &rarr; GND</td></tr>
+            <tr><td>5V Relay &rarr; 12V Fan</td><td>D1 (GPIO5)</td><td>DC+ &rarr; VIN, DC- &rarr; GND; 9V+ &rarr; COM, NO &rarr; Fan+</td></tr>
+            <tr><td>Blue LED (+1K)</td><td>D6 (GPIO12)</td><td>Short leg &rarr; GND</td></tr>
+            <tr><td>Yellow LED (+1K)</td><td>D7 (GPIO13)</td><td>Short leg &rarr; GND</td></tr>
+            <tr><td>Buzzer</td><td>D8 (GPIO15)</td><td>+ &rarr; D8, - &rarr; GND</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script src="/JS.js"></script>
+</body>
+</html>

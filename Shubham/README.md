@@ -1,161 +1,112 @@
-# Smart Soil Moisture & Plant Irrigation System (Arduino UNO + Web Dashboard)
+# Smart Irrigation & Environment Monitor (ESP32 Standalone + Captive Portal)
 
-An automated plant watering and environment monitoring project built for **Arduino UNO** with a **Soil Moisture Sensor**, **DHT11 Temperature & Humidity Sensor**, and a **Mini DC Motor Pump**, controlled from a live **Web Interface**.
+An automated smart plant watering and monitoring system running **100% standalone on an ESP32** (no Arduino UNO and no PC server required).
+
+When you connect your phone or laptop to the ESP32 Wi-Fi hotspot **`_ESP_`**, the **Captive Portal (DNS Port 53)** automatically directs you to **`http://192.168.4.1`** and opens the clean live Web GUI.
+
+---
+
+## Wi-Fi & Captive Portal Details
+
+- **Wi-Fi SSID:** `_ESP_`
+- **Wi-Fi Password:** `ESP_123_ab`
+- **Web GUI IP:** `192.168.4.1` (HTTP Port `80`)
+- **Captive Portal DNS:** Port `53` (`DNSServer` resolves all domains to `192.168.4.1`)
 
 ---
 
 ## Project Structure
 
 ```text
-Soil_Moisture/
-├── README.md                              # Complete wiring guide, setup & usage
-├── upload.bat                             # One-click firmware compile & upload (Windows)
-├── upload.ps1                             # PowerShell uploader using Arduino CLI
-├── start_dashboard.bat                    # Starts the web server and opens the dashboard
-├── arduino/
-│   └── Soil_Moisture_Firmware/
-│       ├── Soil_Moisture_Firmware.ino     # Main Arduino UNO sketch (EEPROM + Auto/Manual + JSON Serial)
-│       └── dht11.h                        # Built-in DHT11 driver (no external libraries needed)
-└── web/
-    ├── server.py                          # Python web server & Arduino serial bridge (pyserial)
-    └── public/
-        ├── index.html                     # Live web dashboard
-        ├── styles.css                     # Dashboard styling
-        └── app.js                         # Live gauges, pump controls, calibration & chart
+Shubham/
+├── README.md                          # Wiring diagrams, ESP32 pinout & upload guide
+├── upload.bat                         # One-click Windows compile & flash script
+├── upload.ps1                         # PowerShell Arduino CLI uploader
+├── esp32_irrigation/
+│   ├── esp32_irrigation.ino           # ESP32 firmware (Wi-Fi AP + DNS Port 53 + Web GUI + NVS)
+│   └── web_ui.h                       # Embedded Web GUI (PROGMEM)
+└── web_preview/
+    └── index.html                     # Local browser preview of the Web GUI (offline demo)
 ```
 
 ---
 
-## Components Required
+## Components
 
-1. **Arduino UNO** (with USB-A to USB-B / data cable)
-2. **Soil Moisture Sensor** (Capacitive v1.2/v2.0 or Resistive module with `AO` pin)
-3. **DHT11 Temperature & Humidity Sensor** (3-pin PCB module, or 4-pin bare sensor + `10 kΩ` pull-up resistor)
-4. **Mini DC Motor Pump** (3V–6V submersible pump)
-5. **Pump Driver** (choose **one**):
-   - **Option A (Easiest):** 1-Channel 5V Relay Module
-   - **Option B (Compact):** NPN Transistor (`2N2222` or `TIP122`) + `1 kΩ` resistor + `1N4007` flyback diode
-6. **External 5V–6V Power Supply** for the pump (e.g., 4x AA battery pack or separate 5V USB power adapter)
-7. Breadboard & jumper wires
+1. **ESP32 DevKit** (30-pin or 38-pin)
+2. **Soil Moisture Sensor** (Capacitive or Resistive module with `AO` pin)
+3. **DHT11 Temperature & Humidity Module** (3-pin PCB module)
+4. **Dual Channel 5V Relay Module** (e.g. `SRD-05VDC-SL-C`, 30A / 10A)
+5. **Water Motor / Mini DC Submersible Pump** (5V–12V depending on your pump)
+6. **External Pump Power Supply** (e.g., 5V 2A USB adapter, 4xAA battery pack, or 12V adapter matching your pump)
 
 ---
 
-## Hardware Wiring Guide
+## ESP32 Pinout Summary
 
-> **IMPORTANT SAFETY NOTE:**  
-> Never connect the Mini DC Motor Pump directly to Arduino pin `D7` or power it from the Arduino `5V` pin while plugged into your PC's USB port. A DC pump draws high current spikes that can damage the Arduino pin or cause the USB port to brown out (`Unknown USB Device / Device Descriptor Request Failed`). Always power the pump from an **external 5V–6V supply** and connect **all Grounds (`GND`) together**.
-
-### Pinout Summary (Arduino UNO)
-
-| Component | Module Pin | Arduino UNO Pin | Notes |
+| Component | Module Pin | ESP32 Pin | Notes |
 | :--- | :--- | :--- | :--- |
-| **Soil Moisture Sensor** | `VCC` | `5V` | Works at 5V (or 3.3V) |
+| **Soil Moisture Sensor** | `VCC` | `3V3` | **Use 3.3V** so `AO` stays safe for ESP32 ADC (`0–3.3V`) |
 | **Soil Moisture Sensor** | `GND` | `GND` | Common ground |
-| **Soil Moisture Sensor** | `AO` (Analog Out) | `A0` | Leave `DO` unconnected |
-| **DHT11 Sensor** | `VCC` (`+`) | `5V` | Power |
-| **DHT11 Sensor** | `GND` (`-`) | `GND` | Common ground |
-| **DHT11 Sensor** | `DATA` (`OUT`) | `D2` | If using a bare 4-pin DHT11, add a `10 kΩ` resistor between `DATA` and `5V` |
-| **Relay / Pump Driver** | `IN` (Signal) | `D7` | Controls pump ON/OFF |
-| **Built-in Status LED** | — | `D13` (`LED_BUILTIN`) | Lights up whenever the pump is ON |
+| **Soil Moisture Sensor** | `AO` | `GPIO 34` | ADC1 pin (safe while Wi-Fi AP is active) |
+| **DHT11 Module** | `VCC` (`+`) | `3V3` | Works reliably at 3.3V |
+| **DHT11 Module** | `GND` (`-`) | `GND` | Common ground |
+| **DHT11 Module** | `DATA` (`OUT`) | `GPIO 27` | Uses `DHT sensor library` (`DHT11`) |
+| **Dual Relay Module** | `VCC` / `DC+` | `VIN` / `5V` | Relay coils need 5V |
+| **Dual Relay Module** | `GND` / `DC-` | `GND` | Common ground |
+| **Dual Relay Module** | `IN1` (CH1) | `GPIO 26` | Controls Water Motor (ON when Moisture < Threshold) |
+| **Dual Relay Module** | `IN2` (CH2) | `GPIO 25` | Optional Aux Relay Channel (controllable in GUI) |
+
+> **Important Notes:**
+> - **Never connect Soil Sensor `AO` powered at `5V` directly to ESP32 `GPIO 34`**, as ESP32 pins are 3.3V max. Always power the Soil Moisture Sensor from **`3V3`**.
+> - **Never use ADC2 pins (GPIO 2, 4, 12–15, 25–27) for `analogRead` when Wi-Fi is ON.** `GPIO 34` is on **ADC1**, which works cleanly alongside Wi-Fi.
+> - **Relay Polarity:** Most `SRD-05VDC-SL-C` relay boards are **Active-LOW** (default in firmware). If your relay works inverted, flip **Relay Trigger** to **Active-HIGH** directly inside the Web GUI and click **Save Rule to ESP32**.
 
 ---
 
-### Option A: Wiring with a 5V 1-Channel Relay Module (Recommended)
+## Wiring Diagram (Dual Channel Relay + Sensors + Water Motor)
 
 ```text
-  Arduino UNO                         Sensors
-  ┌──────────┐                        ┌──────────────────────┐
-  │       5V ├───────────────────────►│ Soil Moisture VCC    │
-  │          ├───────────────────────►│ DHT11 VCC            │
-  │      GND ├──────┬────────────────►│ Soil Moisture GND    │
-  │          │      ├────────────────►│ DHT11 GND            │
-  │       A0 │◄─────┼─────────────────┤ Soil Moisture AO     │
-  │       D2 │◄─────┼─────────────────┤ DHT11 DATA           │
-  │          │      │                 └──────────────────────┘
-  │          │      │
-  │          │      │                 5V Relay Module
-  │          │      │                 ┌──────────────────────┐
-  │       D7 ├──────┼────────────────►│ IN                   │
-  │          │      ├────────────────►│ GND                  │
-  └──────────┘      │   Ext 5V (+) ──►│ VCC                  │
-                    │                 │                      │
-                    │   Ext 5V (+) ──►│ COM                  │
-                    │                 │ NO ────► Pump (+)    │
-                    │                 └──────────────────────┘
-                    │
-                    └── Ext 5V (-) ────────────► Pump (-)
+  ESP32 DevKit                        Sensors (3.3V Safe)
+  ┌────────────┐                      ┌─────────────────────────┐
+  │        3V3 ├──────────┬──────────►│ Soil Moisture VCC       │
+  │            │          └──────────►│ DHT11 VCC (+)           │
+  │        GND ├──────┬───┬──────────►│ Soil Moisture GND       │
+  │            │      │   └──────────►│ DHT11 GND (-)           │
+  │    GPIO 34 │◄─────┼───────────────┤ Soil Moisture AO        │
+  │    GPIO 27 │◄─────┼───────────────┤ DHT11 DATA              │
+  │            │      │               └─────────────────────────┘
+  │            │      │
+  │            │      │               Dual Channel Relay (SRD-05VDC-SL-C)
+  │    VIN/5V  ├──────┼──────────────►│ VCC (DC+)               │
+  │            │      └──────────────►│ GND (DC-)               │
+  │    GPIO 26 ├─────────────────────►│ IN1  (Water Motor CH1)  │
+  │    GPIO 25 ├─────────────────────►│ IN2  (Aux Spare CH2)    │
+  └────────────┘                      │                         │
+                                      │  CH1 COM ◄── Ext Power (+)
+                                      │  CH1 NO  ──► Water Motor (+)
+                                      └─────────────────────────┘
+
+  External Pump Power (-) ─────────────────────────► Water Motor (-)
 ```
 
-> **Relay Polarity Note:**  
-> Many 5V relay modules are **Active-LOW** (pump turns ON when `D7` is `LOW`).  
-> By default, `Soil_Moisture_Firmware.ino` sets:
-> ```cpp
-> const bool PUMP_ACTIVE_HIGH = true;
-> ```
-> If your relay turns **ON** when the dashboard says **OFF** (and vice versa), change that line to `false` and re-upload!
+*(If your Dual Channel 30A Relay Module has High/Low trigger jumpers, set them to **LOW** or leave default and pick `Active-LOW` in the Web GUI. If a 5V optocoupler board won't turn off at 3.3V `HIGH`, remove the `JD-VCC` jumper: connect `JD-VCC` to `5V/VIN` and `VCC` to `3V3`.)*
 
 ---
 
-### Option B: Wiring with NPN Transistor (`2N2222` / `TIP122`) + Flyback Diode
+## Uploading Firmware to ESP32
 
-```text
-  Arduino D7 ────[ 1 kΩ Resistor ]────► Base (B) of 2N2222 / TIP122
-  Arduino GND ─────────────────────────► Emitter (E) ◄──── External 5V (-)
-
-  External 5V (+) ──┬──────────────────► Pump (+) [Red]
-                    │
-                   ─┴─ 1N4007 Diode (Stripe / Cathode toward External 5V +)
-                   ─┬─
-                    │
-  Collector (C) ────┴──────────────────► Pump (-) [Black]
-```
-
-*(With Option B, keep `PUMP_ACTIVE_HIGH = true` in `Soil_Moisture_Firmware.ino`.)*
+1. Plug your ESP32 into your laptop using a **data-capable USB cable**.
+2. Double-click **`upload.bat`** (or run `.\upload.ps1` in PowerShell).
+3. If your ESP32 doesn't enter flash mode automatically when `Connecting...` appears, hold the **`BOOT`** button on the ESP32 for 1–2 seconds until flashing starts.
 
 ---
 
-## Uploading the Firmware to Arduino UNO
+## Using the Web GUI
 
-### Method 1: One-Click Upload Script
-1. Connect your Arduino UNO to your PC using a **data-capable USB cable**.
-2. *(Tip)* If the pump/sensors are connected and Windows shows a USB error, temporarily unplug the `5V` wire from the UNO while uploading.
-3. Double-click **`upload.bat`** (or run `.\upload.ps1` in PowerShell).
-   - It automatically compiles `arduino/Soil_Moisture_Firmware/Soil_Moisture_Firmware.ino` and flashes it to the detected Arduino UNO COM port.
-
-### Method 2: Arduino IDE
-1. Open `arduino/Soil_Moisture_Firmware/Soil_Moisture_Firmware.ino` in **Arduino IDE**.
-2. Select **Tools -> Board -> Arduino UNO**.
-3. Select **Tools -> Port -> COMx (Arduino UNO)**.
-4. Click **Upload**. No external libraries need to be installed—the DHT11 driver is included in `dht11.h`.
-
----
-
-## Running the Web Interface
-
-1. Double-click **`start_dashboard.bat`** (or run `python web\server.py` in a terminal).
-2. Open your browser to **`http://127.0.0.1:8000`**.
-3. In the top bar:
-   - Select your Arduino COM port (or leave on **Auto-detect COM**) and click **Connect**.
-   - Or click **Demo Mode** to preview and test the live dashboard without hardware plugged in.
-
-### Dashboard Features
-- **Live Soil Moisture Gauge:** Displays moisture `%` and raw ADC (`0–1023`), color-coded by status.
-- **DHT11 Readout:** Live Temperature (`°C` and `°F`) and Air Humidity (`%`).
-- **Auto & Manual Modes:**
-  - **Auto Mode:** Automatically turns the pump ON when soil moisture drops below your threshold, and turns OFF at `threshold + 5%` (hysteresis prevents rapid switching).
-  - **Manual Mode:** Turn the Mini DC Pump ON or OFF directly from the web UI.
-- **Calibration & EEPROM Persistence:** Adjust your moisture threshold (`10%–85%`) and Dry/Wet ADC calibration values directly from the browser—saved permanently in the Arduino UNO's EEPROM.
-- **Live History Chart & Activity Log:** Tracks moisture, humidity, temperature, and pump run periods in real time.
-
----
-
-## Troubleshooting
-
-- **Windows shows `Unknown USB Device (Device Descriptor Request Failed)` / No COM port found:**
-  1. Unplug any wires from Arduino `5V` and `VIN` (especially the DC pump) and plug the UNO in by itself.
-  2. Try a different USB port on your PC (avoid unpowered USB hubs) or swap the USB cable (some cables are charge-only).
-  3. If your UNO is a clone using a **CH340** USB-to-serial chip, ensure the CH340 driver is installed and check **Device Manager -> Ports (COM & LPT)**.
-- **DHT11 shows `Check DHT11 Pin D2`:**
-  - Verify `VCC` -> `5V`, `GND` -> `GND`, and `DATA` -> `D2`. Bare 4-pin DHT11 sensors require a `10 kΩ` pull-up resistor between `VCC` and `DATA`.
-- **Soil Moisture reads inverted (100% in dry air, 0% in water):**
-  - Use the **Threshold & Calibration** card in the web dashboard to swap/capture your **Dry (0%)** and **Wet (100%)** ADC values and click **Apply Cal**.
+1. Power on the ESP32.
+2. On your phone or laptop, connect to Wi-Fi:
+   - **Network:** `_ESP_`
+   - **Password:** `ESP_123_ab`
+3. Your device's **Captive Portal** should automatically open **`http://192.168.4.1`** (if not, open a browser and visit `192.168.4.1`).
+4. Set your **Moisture Threshold** (`Turn Motor ON if Moisture < X%`), click **Save Rule to ESP32**, and calibrate Dry (0%) / Wet (100%) in one click!
