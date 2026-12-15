@@ -9,7 +9,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Smart Irrigation Â· ESP32</title>
+  <title>Smart Irrigation &middot; ESP Wi-Fi</title>
   <style>
     :root {
       --bg: #08100e;
@@ -602,7 +602,8 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <div>
           <h1>Smart Irrigation</h1>
           <div class="brand-sub">
-            <span>ESP32 Wi-Fi AP: <strong style="color:var(--text)">_ESP_</strong></span>
+            <span id="boardTag">ESP Wi-Fi</span>
+            <span>AP: <strong style="color:var(--text)">_ESP_</strong></span>
             <span>&middot;</span>
             <span>IP: <strong style="color:var(--text)">192.168.4.1</strong></span>
             <span>&middot;</span>
@@ -619,7 +620,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     </header>
 
     <div id="modeBanner" class="banner">
-      <span id="bannerMsg">Preview mode active. Connect to Wi-Fi "_ESP_" and open 192.168.4.1 for live ESP32 control.</span>
+      <span id="bannerMsg">Preview mode active. Connect to Wi-Fi "_ESP_" and open 192.168.4.1 for live device control.</span>
     </div>
 
     <main class="grid">
@@ -681,7 +682,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <div class="aux-row">
           <div>
             <strong style="font-size:0.82rem;">Relay Channel 2 (Aux)</strong>
-            <div class="hint">GPIO 25 &middot; Spare 30A Relay</div>
+            <div id="auxPinHint" class="hint">D6 (GPIO 12) &middot; Spare 30A Relay</div>
           </div>
           <label class="switch" aria-label="Toggle Relay Channel 2">
             <input id="auxToggle" type="checkbox" />
@@ -716,9 +717,9 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         </div>
 
         <div class="meta-row">
-          <span>Soil Sensor: <strong>GPIO 34</strong></span>
-          <span>DHT11: <strong>GPIO 27</strong></span>
-          <span>CH1: <strong>GPIO 26</strong></span>
+          <span>Soil: <strong id="pinSoil">A0</strong></span>
+          <span>DHT11: <strong id="pinDht">D2</strong></span>
+          <span>CH1: <strong id="pinPump">D5</strong></span>
         </div>
       </section>
 
@@ -726,7 +727,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <section class="card col-5">
         <div class="card-head">
           <span class="card-title">Automation &amp; Calibration</span>
-          <span class="pill ok">NVS Flash</span>
+          <span class="pill ok">Flash Saved</span>
         </div>
 
         <div class="field-block">
@@ -756,18 +757,18 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           </div>
         </div>
 
-        <button id="saveSettingsBtn" class="btn btn-primary" type="button">Save Rule to ESP32</button>
+        <button id="saveSettingsBtn" class="btn btn-primary" type="button">Save Rule to Flash</button>
 
         <div class="divider"></div>
 
         <div class="two-col">
           <div class="inp-group">
-            <label for="dryInp">Dry 0% (ADC 0&ndash;4095)</label>
-            <input id="dryInp" type="number" min="0" max="4095" value="3200" />
+            <label for="dryInp">Dry 0% (ADC 0&ndash;<span id="adcMaxDry">1023</span>)</label>
+            <input id="dryInp" type="number" min="0" max="4095" value="880" />
           </div>
           <div class="inp-group">
-            <label for="wetInp">Wet 100% (ADC 0&ndash;4095)</label>
-            <input id="wetInp" type="number" min="0" max="4095" value="1350" />
+            <label for="wetInp">Wet 100% (ADC 0&ndash;<span id="adcMaxWet">1023</span>)</label>
+            <input id="wetInp" type="number" min="0" max="4095" value="360" />
           </div>
         </div>
 
@@ -800,9 +801,9 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           <span class="card-title">Activity Log</span>
           <span class="pill">Live</span>
         </div>
-        <ul id="eventList" class="events">
-          <li class="event-li"><span class="ev-time">--:--:--</span><span>Connecting to ESP32 telemetry...</span></li>
-        </ul>
+      <ul id="eventList" class="events">
+        <li class="event-li"><span class="ev-time">--:--:--</span><span>Connecting to telemetry...</span></li>
+      </ul>
       </section>
     </main>
   </div>
@@ -814,6 +815,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     const $ = (id) => document.getElementById(id);
 
     const ui = {
+      boardTag: $("boardTag"),
       connChip: $("connChip"), connText: $("connText"),
       clientsChip: $("clientsChip"), uptimeChip: $("uptimeChip"),
       modeBanner: $("modeBanner"), bannerMsg: $("bannerMsg"),
@@ -824,13 +826,15 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       motorHeadline: $("motorHeadline"), motorSub: $("motorSub"),
       btnAuto: $("btnAuto"), btnManual: $("btnManual"),
       btnPumpOn: $("btnPumpOn"), btnPumpOff: $("btnPumpOff"),
-      auxToggle: $("auxToggle"),
+      auxToggle: $("auxToggle"), auxPinHint: $("auxPinHint"),
       dhtPill: $("dhtPill"), tempC: $("tempC"), tempF: $("tempF"),
       humVal: $("humVal"), humBar: $("humBar"),
+      pinSoil: $("pinSoil"), pinDht: $("pinDht"), pinPump: $("pinPump"),
       threshSlider: $("threshSlider"), threshLabel: $("threshLabel"),
       hystSelect: $("hystSelect"), relayLogic: $("relayLogic"),
       saveSettingsBtn: $("saveSettingsBtn"),
       dryInp: $("dryInp"), wetInp: $("wetInp"),
+      adcMaxDry: $("adcMaxDry"), adcMaxWet: $("adcMaxWet"),
       capDryBtn: $("capDryBtn"), capWetBtn: $("capWetBtn"), applyCalBtn: $("applyCalBtn"),
       chart: $("chart"), eventList: $("eventList"), toast: $("toast")
     };
@@ -840,9 +844,10 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     let editingCal = false;
     let demoMode = location.protocol === "file:";
     let demoState = {
-      moisture: 44, moistureRaw: 2380, temp: 26.4, humidity: 58.0, dhtOk: true,
+      board: "ESP8266", adcMax: 1023,
+      moisture: 44, moistureRaw: 650, temp: 26.4, humidity: 58.0, dhtOk: true,
       pump: false, aux: false, mode: "auto", threshold: 40, hysteresis: 5,
-      relayActiveLow: 1, dryRaw: 3200, wetRaw: 1350, uptime: 12, clients: 1,
+      relayActiveLow: 1, dryRaw: 880, wetRaw: 360, uptime: 12, clients: 1,
       history: [], events: [{ t: 10, lvl: "ok", msg: "Preview simulator ready" }]
     };
 
@@ -867,7 +872,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       return d.toTimeString().slice(0, 8);
     }
 
-    function renderGauge(pct, thresh, raw) {
+    function renderGauge(pct, thresh, raw, adcMax) {
       const clamped = Math.max(0, Math.min(100, Number(pct || 0)));
       ui.gaugeArc.style.strokeDashoffset = (CIRC * (1 - clamped / 100)).toFixed(2);
 
@@ -879,7 +884,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       }
       ui.gaugeArc.style.stroke = color;
       ui.moistureVal.textContent = `${clamped}%`;
-      ui.rawVal.textContent = `ADC: ${raw ?? "----"} / 4095`;
+      ui.rawVal.textContent = `ADC: ${raw ?? "----"} / ${adcMax || 1023}`;
       ui.soilPill.textContent = label;
       ui.soilPill.className = cls;
 
@@ -977,13 +982,29 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 
     function render(d) {
       state = d;
+      const board = d.board || "ESP8266";
+      const adcMax = Number(d.adcMax || (board === "ESP32" ? 4095 : 1023));
+      ui.boardTag.textContent = `${board} Wi-Fi`;
+
+      if (board === "ESP32") {
+        ui.pinSoil.textContent = "GPIO 34";
+        ui.pinDht.textContent = "GPIO 27";
+        ui.pinPump.textContent = "GPIO 26";
+        ui.auxPinHint.textContent = "GPIO 25 \u00B7 Spare 30A Relay";
+      } else {
+        ui.pinSoil.textContent = "A0";
+        ui.pinDht.textContent = "D2 (GPIO 4)";
+        ui.pinPump.textContent = "D5 (GPIO 14)";
+        ui.auxPinHint.textContent = "D6 (GPIO 12) \u00B7 Spare 30A Relay";
+      }
+
       if (demoMode) {
         ui.connChip.className = "chip warn";
         ui.connText.textContent = "Preview Mode";
         ui.modeBanner.classList.add("show");
       } else {
         ui.connChip.className = "chip live";
-        ui.connText.textContent = "ESP32 Online";
+        ui.connText.textContent = `${board} Online`;
         ui.modeBanner.classList.remove("show");
       }
 
@@ -994,9 +1015,13 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       const hy = Number(d.hysteresis ?? 5);
       const cut = Math.min(100, th + hy);
 
-      renderGauge(d.moisture, th, d.moistureRaw);
+      renderGauge(d.moisture, th, d.moistureRaw, adcMax);
       ui.threshEcho.textContent = `${th}%`;
       ui.cutoffEcho.textContent = `${cut}%`;
+      ui.adcMaxDry.textContent = String(adcMax);
+      ui.adcMaxWet.textContent = String(adcMax);
+      ui.dryInp.max = String(adcMax);
+      ui.wetInp.max = String(adcMax);
 
       // Motor & Relay
       const pumpOn = Boolean(d.pump);
@@ -1024,7 +1049,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         ui.humVal.textContent = hu.toFixed(1);
         ui.humBar.style.width = `${Math.max(0, Math.min(100, hu))}%`;
       } else {
-        ui.dhtPill.textContent = "Check GPIO 27";
+        ui.dhtPill.textContent = board === "ESP32" ? "Check GPIO 27" : "Check D2 (GPIO 4)";
         ui.dhtPill.className = "pill warn";
         ui.tempC.textContent = "--.-";
         ui.tempF.textContent = "--.- \u00B0F";
@@ -1137,7 +1162,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       } catch (err) {
         ui.connChip.className = "chip err";
         ui.connText.textContent = "Disconnected";
-        ui.bannerMsg.textContent = "Lost connection to ESP32 (192.168.4.1). Check Wi-Fi '_ESP_'.";
+        ui.bannerMsg.textContent = "Lost connection to 192.168.4.1. Check Wi-Fi '_ESP_'.";
         ui.modeBanner.classList.add("show");
       }
     }
@@ -1194,7 +1219,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         return;
       }
       await sendAction("/api/settings", { dryRaw, wetRaw });
-      showToast("Calibration saved to ESP32!");
+      showToast("Calibration saved!");
     });
 
     window.addEventListener("resize", () => {

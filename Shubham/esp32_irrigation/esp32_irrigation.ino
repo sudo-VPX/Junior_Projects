@@ -1,5 +1,5 @@
 /*
- * Smart Irrigation & Environment Monitor (ESP32 Standalone AP + Captive Portal)
+ * Smart Irrigation & Environment Monitor (ESP8266 / ESP32 Standalone AP + Captive Portal)
  *
  * Wi-Fi Access Point:
  *   SSID     : _ESP_
@@ -7,38 +7,87 @@
  *   IP       : 192.168.4.1
  *   DNS Port : 53 (Captive Portal auto-opens Web GUI on connect)
  *
- * Hardware Connections (ESP32 DevKit):
- *   - Soil Moisture Sensor AO -> GPIO 34 (ADC1, powered from 3V3)
- *   - DHT11 Module DATA       -> GPIO 27 (powered from 3V3)
- *   - Dual Relay CH1 (IN1)    -> GPIO 26 (Water Motor Pump)
- *   - Dual Relay CH2 (IN2)    -> GPIO 25 (Aux / Spare Channel)
- *   - Built-in Status LED     -> GPIO 2  (Mirrors Water Motor state)
+ * Pinout (ESP8266 NodeMCU / D1 Mini):
+ *   - Soil Moisture Sensor AO -> A0
+ *   - DHT11 Module DATA       -> D2 (GPIO 4)
+ *   - Dual Relay CH1 (IN1)    -> D5 (GPIO 14) -> Water Motor Pump
+ *   - Dual Relay CH2 (IN2)    -> D6 (GPIO 12) -> Aux / Spare Channel
+ *   - Built-in Status LED     -> GPIO 2 (Active LOW)
+ *
+ * Pinout (ESP32 DevKit):
+ *   - Soil Moisture Sensor AO -> GPIO 34 (ADC1)
+ *   - DHT11 Module DATA       -> GPIO 27
+ *   - Dual Relay CH1 (IN1)    -> GPIO 26 -> Water Motor Pump
+ *   - Dual Relay CH2 (IN2)    -> GPIO 25 -> Aux / Spare Channel
+ *   - Built-in Status LED     -> GPIO 2  (Active HIGH)
  */
 
-#include <WiFi.h>
-#include <WebServer.h>
+#if defined(ESP8266)
+  #include <ESP8266WiFi.h>
+  #include <ESP8266WebServer.h>
+  #include <EEPROM.h>
+  using WebServerType = ESP8266WebServer;
+#elif defined(ESP32)
+  #include <WiFi.h>
+  #include <WebServer.h>
+  #include <Preferences.h>
+  using WebServerType = WebServer;
+#else
+  #error "This firmware targets ESP8266 or ESP32."
+#endif
+
 #include <DNSServer.h>
-#include <Preferences.h>
 #include <DHT.h>
 #include "web_ui.h"
 
 // ----------------- Wi-Fi AP & Captive Portal -----------------
-const char* AP_SSID = "_ESP_";
-const char* AP_PASS = "ESP_123_ab";
+const char* AP_SSID  = "_ESP_";
+const char* AP_PASS  = "ESP_123_ab";
 const byte  DNS_PORT = 53;
 IPAddress AP_IP(192, 168, 4, 1);
 IPAddress AP_NETMASK(255, 255, 255, 0);
 
 DNSServer dnsServer;
-WebServer server(80);
-Preferences prefs;
+WebServerType server(80);
 
-// ----------------- Pin Configuration -------------------------
-const uint8_t PIN_SOIL_ADC   = 34;  // ADC1_CH6 (safe while Wi-Fi is active)
-const uint8_t PIN_DHT11      = 27;  // DHT11 DATA pin
-const uint8_t PIN_RELAY_PUMP = 26;  // Dual Relay Channel 1 (Water Motor)
-const uint8_t PIN_RELAY_AUX  = 25;  // Dual Relay Channel 2 (Aux)
-const uint8_t PIN_STATUS_LED = 2;   // Onboard ESP32 blue LED
+// ----------------- Board-Specific Pins & Config --------------
+#if defined(ESP8266)
+  const char*   BOARD_NAME      = "ESP8266";
+  const int     ADC_MAX         = 1023;
+  const int16_t DEFAULT_DRY_RAW = 880;
+  const int16_t DEFAULT_WET_RAW = 360;
+
+  const uint8_t PIN_SOIL_ADC    = A0;
+  const uint8_t PIN_DHT11       = 4;   // D2
+  const uint8_t PIN_RELAY_PUMP  = 14;  // D5
+  const uint8_t PIN_RELAY_AUX   = 12;  // D6
+  const uint8_t PIN_STATUS_LED  = LED_BUILTIN;
+  const bool    LED_ACTIVE_LOW  = true;
+
+  struct StoredCfg {
+    uint8_t magic;
+    uint8_t thresh;
+    uint8_t hyst;
+    uint8_t actLow;
+    int16_t dryRaw;
+    int16_t wetRaw;
+  };
+  const uint8_t CFG_MAGIC = 0xA7;
+#else
+  const char*   BOARD_NAME      = "ESP32";
+  const int     ADC_MAX         = 4095;
+  const int16_t DEFAULT_DRY_RAW = 3200;
+  const int16_t DEFAULT_WET_RAW = 1350;
+
+  const uint8_t PIN_SOIL_ADC    = 34;  // ADC1_CH6 (safe with Wi-Fi)
+  const uint8_t PIN_DHT11       = 27;
+  const uint8_t PIN_RELAY_PUMP  = 26;
+  const uint8_t PIN_RELAY_AUX   = 25;
+  const uint8_t PIN_STATUS_LED  = 2;
+  const bool    LED_ACTIVE_LOW  = false;
+
+  Preferences prefs;
+#endif
 
 // ----------------- Timing & Control --------------------------
 const unsigned long SAMPLE_INTERVAL_MS = 1000;
@@ -51,13 +100,13 @@ DHT dht(PIN_DHT11, DHT11);
 bool     relayActiveLow = true;   // SRD-05VDC-SL-C modules are normally Active-LOW
 uint8_t  thresholdPct   = 40;     // Turn Motor ON when moisture < thresholdPct
 uint8_t  hysteresisPct  = 5;      // Turn Motor OFF when moisture >= thresholdPct + hysteresisPct
-int16_t  dryRaw         = 3200;   // 12-bit ADC in dry air (0%)
-int16_t  wetRaw         = 1350;   // 12-bit ADC in water/wet soil (100%)
+int16_t  dryRaw         = DEFAULT_DRY_RAW;
+int16_t  wetRaw         = DEFAULT_WET_RAW;
 
 // ----------------- Runtime State -----------------------------
-bool     autoMode       = true;
-bool     pumpOn         = false;
-bool     auxOn          = false;
+bool     autoMode        = true;
+bool     pumpOn          = false;
+bool     auxOn           = false;
 
 int      lastMoistureRaw = 0;
 int      lastMoisturePct = 0;
@@ -110,10 +159,15 @@ void writeRelayPin(uint8_t pin, bool turnOn) {
   digitalWrite(pin, level);
 }
 
+void writeStatusLed(bool on) {
+  uint8_t level = LED_ACTIVE_LOW ? (on ? LOW : HIGH) : (on ? HIGH : LOW);
+  digitalWrite(PIN_STATUS_LED, level);
+}
+
 void applyPumpOutput(bool turnOn) {
   pumpOn = turnOn;
   writeRelayPin(PIN_RELAY_PUMP, turnOn);
-  digitalWrite(PIN_STATUS_LED, turnOn ? HIGH : LOW);
+  writeStatusLed(turnOn);
 }
 
 void applyAuxOutput(bool turnOn) {
@@ -122,23 +176,47 @@ void applyAuxOutput(bool turnOn) {
 }
 
 void loadSettings() {
+#if defined(ESP8266)
+  EEPROM.begin(64);
+  StoredCfg cfg;
+  EEPROM.get(0, cfg);
+  if (cfg.magic == CFG_MAGIC) {
+    thresholdPct   = cfg.thresh;
+    hysteresisPct  = cfg.hyst;
+    relayActiveLow = (cfg.actLow != 0);
+    dryRaw         = cfg.dryRaw;
+    wetRaw         = cfg.wetRaw;
+  }
+#else
   prefs.begin("irrigation", true);
   thresholdPct   = prefs.getUChar("thresh", 40);
   hysteresisPct  = prefs.getUChar("hyst", 5);
   relayActiveLow = prefs.getBool("actLow", true);
-  dryRaw         = prefs.getShort("dryRaw", 3200);
-  wetRaw         = prefs.getShort("wetRaw", 1350);
+  dryRaw         = prefs.getShort("dryRaw", DEFAULT_DRY_RAW);
+  wetRaw         = prefs.getShort("wetRaw", DEFAULT_WET_RAW);
   prefs.end();
+#endif
 
   if (thresholdPct < 5 || thresholdPct > 95) thresholdPct = 40;
   if (hysteresisPct > 20) hysteresisPct = 5;
-  if (dryRaw < 0 || dryRaw > 4095 || wetRaw < 0 || wetRaw > 4095 || dryRaw == wetRaw) {
-    dryRaw = 3200;
-    wetRaw = 1350;
+  if (dryRaw < 0 || dryRaw > ADC_MAX || wetRaw < 0 || wetRaw > ADC_MAX || dryRaw == wetRaw) {
+    dryRaw = DEFAULT_DRY_RAW;
+    wetRaw = DEFAULT_WET_RAW;
   }
 }
 
 void saveSettings() {
+#if defined(ESP8266)
+  StoredCfg cfg;
+  cfg.magic  = CFG_MAGIC;
+  cfg.thresh = thresholdPct;
+  cfg.hyst   = hysteresisPct;
+  cfg.actLow = relayActiveLow ? 1 : 0;
+  cfg.dryRaw = dryRaw;
+  cfg.wetRaw = wetRaw;
+  EEPROM.put(0, cfg);
+  EEPROM.commit();
+#else
   prefs.begin("irrigation", false);
   prefs.putUChar("thresh", thresholdPct);
   prefs.putUChar("hyst", hysteresisPct);
@@ -146,13 +224,14 @@ void saveSettings() {
   prefs.putShort("dryRaw", dryRaw);
   prefs.putShort("wetRaw", wetRaw);
   prefs.end();
+#endif
 }
 
 // ----------------- Sensor Reading ----------------------------
 int readSoilAdcTrimmed() {
   const uint8_t N = 12;
   int sum = 0;
-  int minV = 4095;
+  int minV = ADC_MAX;
   int maxV = 0;
 
   for (uint8_t i = 0; i < N; i++) {
@@ -200,14 +279,15 @@ void updateAutoControl() {
     return;
   }
 
-  uint8_t cutoffPct = (uint8_t)min(100, (int)thresholdPct + (int)hysteresisPct);
+  int cutoff = (int)thresholdPct + (int)hysteresisPct;
+  if (cutoff > 100) cutoff = 100;
 
   if (!pumpOn && lastMoisturePct < (int)thresholdPct) {
     applyPumpOutput(true);
     addEvent("Auto: Moisture " + String(lastMoisturePct) + "% < " + String(thresholdPct) + "% -> Motor ON", "ok");
-  } else if (pumpOn && lastMoisturePct >= (int)cutoffPct) {
+  } else if (pumpOn && lastMoisturePct >= cutoff) {
     applyPumpOutput(false);
-    addEvent("Auto: Moisture " + String(lastMoisturePct) + "% >= " + String(cutoffPct) + "% -> Motor OFF", "");
+    addEvent("Auto: Moisture " + String(lastMoisturePct) + "% >= " + String(cutoff) + "% -> Motor OFF", "");
   }
 }
 
@@ -226,9 +306,11 @@ String jsonEscape(const String& s) {
 
 void sendStateJson() {
   String json;
-  json.reserve(3200);
+  json.reserve(3000);
 
-  json += "{\"moisture\":";       json += lastMoisturePct;
+  json += "{\"board\":\"";        json += BOARD_NAME;
+  json += "\",\"adcMax\":";       json += ADC_MAX;
+  json += ",\"moisture\":";       json += lastMoisturePct;
   json += ",\"moistureRaw\":";    json += lastMoistureRaw;
   json += ",\"temp\":";           json += String(lastTempC, 1);
   json += ",\"humidity\":";       json += String(lastHumidity, 1);
@@ -244,7 +326,6 @@ void sendStateJson() {
   json += ",\"uptime\":";         json += (millis() / 1000UL);
   json += ",\"clients\":";        json += WiFi.softAPgetStationNum();
 
-  // History oldest -> newest
   json += ",\"history\":[";
   uint8_t startIdx = (historyCount == MAX_HISTORY) ? historyHead : 0;
   for (uint8_t i = 0; i < historyCount; i++) {
@@ -258,12 +339,11 @@ void sendStateJson() {
   }
   json += "]";
 
-  // Events newest -> oldest
   json += ",\"events\":[";
   for (uint8_t i = 0; i < eventCount; i++) {
     uint8_t idx = (eventHead + MAX_EVENTS - 1 - i) % MAX_EVENTS;
     if (i > 0) json += ",";
-    json += "{\"t\":";    json += eventBuf[idx].tSec;
+    json += "{\"t\":";     json += eventBuf[idx].tSec;
     json += ",\"lvl\":\""; json += jsonEscape(eventBuf[idx].lvl);
     json += "\",\"msg\":\""; json += jsonEscape(eventBuf[idx].msg);
     json += "\"}";
@@ -299,7 +379,7 @@ void handleRoot() {
 void handleCaptiveRedirect() {
   sendNoCacheHeaders();
   server.sendHeader("Location", "http://192.168.4.1/", true);
-  server.send(302, "text/plain", "Redirecting to ESP32 Smart Irrigation GUI...");
+  server.send(302, "text/plain", "Redirecting to Smart Irrigation Web GUI...");
 }
 
 void handleApiMode() {
@@ -362,7 +442,7 @@ void handleApiSettings() {
   if (server.hasArg("dryRaw") && server.hasArg("wetRaw")) {
     int d = server.arg("dryRaw").toInt();
     int w = server.arg("wetRaw").toInt();
-    if (d >= 0 && d <= 4095 && w >= 0 && w <= 4095 && d != w) {
+    if (d >= 0 && d <= ADC_MAX && w >= 0 && w <= ADC_MAX && d != w) {
       dryRaw = (int16_t)d;
       wetRaw = (int16_t)w;
       lastMoisturePct = computeMoisturePct(lastMoistureRaw);
@@ -393,7 +473,6 @@ void setupWebServer() {
   server.on("/canonical.html", HTTP_GET, handleCaptiveRedirect);
   server.on("/success.txt", HTTP_GET, handleCaptiveRedirect);
 
-  // API endpoints
   server.on("/api/state", HTTP_GET, sendStateJson);
   server.on("/api/mode", HTTP_POST, handleApiMode);
   server.on("/api/pump", HTTP_POST, handleApiPump);
@@ -415,7 +494,7 @@ void setupWebServer() {
 void setup() {
   loadSettings();
 
-  // Pre-load OFF level before setting OUTPUT so relay never clicks on boot
+  // Pre-load OFF level before OUTPUT so relay never clicks on boot
   writeRelayPin(PIN_RELAY_PUMP, false);
   writeRelayPin(PIN_RELAY_AUX, false);
   pinMode(PIN_RELAY_PUMP, OUTPUT);
@@ -425,8 +504,10 @@ void setup() {
   applyAuxOutput(false);
 
   Serial.begin(115200);
+#if defined(ESP32)
   analogReadResolution(12);
   analogSetPinAttenuation(PIN_SOIL_ADC, ADC_11db);
+#endif
 
   dht.begin();
 
@@ -441,12 +522,13 @@ void setup() {
 
   setupWebServer();
 
-  addEvent("ESP32 AP '_ESP_' ready on 192.168.4.1", "ok");
+  addEvent(String(BOARD_NAME) + " AP '_ESP_' ready on 192.168.4.1", "ok");
   updateSensors(true);
   pushHistory((uint8_t)lastMoisturePct, lastTempC, lastHumidity, pumpOn);
 
   Serial.println();
-  Serial.println("=== ESP32 Smart Irrigation Ready ===");
+  Serial.println("=== Smart Irrigation Ready ===");
+  Serial.print("Board      : "); Serial.println(BOARD_NAME);
   Serial.print("Wi-Fi SSID : "); Serial.println(AP_SSID);
   Serial.print("AP IP      : "); Serial.println(WiFi.softAPIP());
   Serial.println("DNS Portal : Port 53 active");
