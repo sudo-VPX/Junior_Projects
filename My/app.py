@@ -16,7 +16,7 @@ import webview
 BASE_DIR = Path(__file__).resolve().parent
 UI_PATH = BASE_DIR / "ui" / "index.html"
 ICON_PATH = BASE_DIR / "assets" / "radar_icon.ico"
-SKETCH_PATH = BASE_DIR / "arduino" / "Radar_ESP8266" / "Radar_ESP8266.ino"
+SKETCH_PATH = BASE_DIR / "esp8266" / "Radar_ESP8266" / "Radar_ESP8266.ino"
 SNAPSHOT_DIR = BASE_DIR / "snapshots"
 
 READING_RE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*[,;:\s]\s*(-?\d+(?:\.\d+)?)\s*\.?\s*$")
@@ -48,12 +48,12 @@ class RadarAPI:
             desc = p.description or "Serial Device"
             label = f"{p.device} — {desc}"
             lower = f"{desc} {p.manufacturer or ''}".lower()
-            is_arduino = any(k in lower for k in ("arduino", "esp8266", "nodemcu", "ch340", "cp210", "ftdi", "usb serial", "uno"))
+            is_esp8266 = any(k in lower for k in ("esp8266", "nodemcu", "wemos", "ch340", "cp210", "ftdi", "usb serial"))
             ports.append({
                 "device": p.device,
                 "description": desc,
                 "label": label,
-                "is_arduino": is_arduino,
+                "is_esp8266": is_esp8266,
             })
         return ports
 

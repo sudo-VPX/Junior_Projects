@@ -577,7 +577,7 @@
         const opt = document.createElement("option");
         opt.value = p.device;
         opt.textContent = p.label;
-        if (p.device === prev || (!prev && p.is_arduino)) {
+        if (p.device === prev || (!prev && p.is_esp8266)) {
           opt.selected = true;
         }
         selectPort.appendChild(opt);

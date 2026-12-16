@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Arduino Smart Irrigation Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --card: #121c2f;
+      --card-border: #1e2d4a;
+      --text: #e6eefc;
+      --muted: #8ea2c6;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --blue: #3b82f6;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #13233f 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex; flex-wrap: wrap; gap: 14px;
+      align-items: center; justify-content: space-between;
+      margin-bottom: 20px; padding: 16px 20px;
+      background: var(--card); border: 1px solid var(--card-border);
+      border-radius: 14px;
+    }
+    .title h1 { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.01em; }
+    .title p { font-size: 0.85rem; color: var(--muted); margin-top: 2px; }
+    .conn-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 6px 12px; border-radius: 999px; font-size: 0.82rem; font-weight: 600;
+      background: rgba(239, 68, 68, 0.14); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.35);
+    }
+    .pill.ok {
+      background: rgba(34, 197, 94, 0.14); color: #86efac; border-color: rgba(34, 197, 94, 0.35);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    select, button {
+      font: inherit; border-radius: 8px; border: 1px solid var(--card-border);
+      background: #0e1728; color: var(--text); padding: 7px 12px; cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600; }
+    button.success { background: #16a34a; border-color: #16a34a; color: #fff; font-weight: 600; }
+    button.danger  { background: #dc2626; border-color: #dc2626; color: #fff; font-weight: 600; }
+    button.ghost   { background: #17243c; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .grid-4 {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 16px;
+    }
+    .grid-2 {
+      display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; margin-bottom: 16px;
+    }
+    @media (max-width: 900px) {
+      .grid-4 { grid-template-columns: repeat(2, 1fr); }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 520px) {
+      .grid-4 { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--card); border: 1px solid var(--card-border);
+      border-radius: 14px; padding: 16px 18px;
+    }
+    .metric-label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .metric-val { font-size: 2rem; font-weight: 700; margin: 6px 0 4px; }
+    .metric-sub { font-size: 0.82rem; color: var(--muted); }
+    .bar-track {
+      height: 8px; border-radius: 999px; background: #0a101d; overflow: hidden; margin-top: 10px;
+    }
+    .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #f59e0b, #22c55e); transition: width 0.35s ease; }
+
+    h2 { font-size: 1rem; font-weight: 600; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+    .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
+    .slider-wrap { margin-bottom: 14px; }
+    .slider-wrap label { display: flex; justify-content: space-between; font-size: 0.88rem; margin-bottom: 6px; color: var(--muted); }
+    .slider-wrap strong { color: var(--text); }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+
+    canvas { width: 100%; height: 220px; display: block; background: #0a101d; border-radius: 10px; border: 1px solid #18253e; }
+    .legend { display: flex; gap: 16px; font-size: 0.8rem; color: var(--muted); margin-top: 8px; }
+    .legend span::before { content: "● "; font-size: 0.9rem; }
+    .l-m::before { color: #38bdf8; }
+    .l-t::before { color: #f59e0b; }
+    .l-h::before { color: #22c55e; }
+
+    .log-list {
+      max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+      font-size: 0.83rem;
+    }
+    .log-item {
+      padding: 7px 10px; border-radius: 8px; background: #0d1627; border-left: 3px solid var(--accent);
+      display: flex; gap: 10px;
+    }
+    .log-item.ok { border-left-color: var(--green); }
+    .log-item.warn { border-left-color: var(--amber); }
+    .log-time { color: var(--muted); font-family: monospace; flex-shrink: 0; }
+    .toast {
+      position: fixed; bottom: 18px; right: 18px; padding: 10px 16px; border-radius: 10px;
+      background: #17253f; border: 1px solid var(--accent); color: var(--text); font-size: 0.86rem;
+      opacity: 0; transform: translateY(10px); transition: all 0.25s ease; pointer-events: none;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="title">
+        <h1>Smart Irrigation &amp; Environment Monitor</h1>
+        <p>Arduino USB Dashboard &bull; Soil Moisture + DHT11 + Relay Water Motor</p>
+      </div>
+      <div class="conn-bar">
+        <span id="connPill" class="pill"><span class="dot"></span><span id="connText">Connecting...</span></span>
+        <select id="portSelect" title="Select Arduino COM Port"></select>
+        <button id="btnConnect" class="ghost" onclick="connectPort()">Connect</button>
+        <button id="btnDisconnect" class="ghost" onclick="disconnectPort()">Disconnect</button>
+      </div>
+    </header>
+
+    <section class="grid-4">
+      <div class="card">
+        <div class="metric-label">Soil Moisture</div>
+        <div class="metric-val" id="valMoisture">--%</div>
+        <div class="metric-sub" id="valMoistureRaw">Raw ADC: -- / 1023</div>
+        <div class="bar-track"><div class="bar-fill" id="barMoisture" style="width:0%"></div></div>
+      </div>
+      <div class="card">
+        <div class="metric-label">Temperature (DHT11)</div>
+        <div class="metric-val" id="valTemp">-- °C</div>
+        <div class="metric-sub" id="valDhtStatus">Waiting for sensor...</div>
+      </div>
+      <div class="card">
+        <div class="metric-label">Humidity (DHT11)</div>
+        <div class="metric-val" id="valHum">-- %</div>
+        <div class="metric-sub">Ambient relative humidity</div>
+      </div>
+      <div class="card">
+        <div class="metric-label">Water Motor (Relay D7)</div>
+        <div class="metric-val" id="valPump">OFF</div>
+        <div class="metric-sub" id="valMode">Mode: AUTO</div>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <h2>Live Sensor History <span class="metric-sub">Last 60 samples</span></h2>
+        <canvas id="chart" width="640" height="220"></canvas>
+        <div class="legend">
+          <span class="l-m">Moisture (%)</span>
+          <span class="l-t">Temp (°C)</span>
+          <span class="l-h">Humidity (%)</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Motor Control &amp; Rules</h2>
+        <div class="row">
+          <span class="metric-sub">Control Mode</span>
+          <div class="btn-group">
+            <button id="btnAuto" class="primary" onclick="sendCmd('AUTO')">AUTO</button>
+            <button id="btnOn" class="success" onclick="sendCmd('ON')">Motor ON</button>
+            <button id="btnOff" class="danger" onclick="sendCmd('OFF')">Motor OFF</button>
+          </div>
+        </div>
+
+        <div class="slider-wrap">
+          <label>Turn Motor ON below: <strong id="lblThresh">40%</strong></label>
+          <input id="rngThresh" type="range" min="5" max="95" value="40" oninput="dirtyRule=true; lblThresh.textContent=this.value+'%'" />
+        </div>
+
+        <div class="slider-wrap">
+          <label>Hysteresis (turn OFF at Threshold +): <strong id="lblHyst">5%</strong></label>
+          <input id="rngHyst" type="range" min="0" max="20" value="5" oninput="dirtyRule=true; lblHyst.textContent=this.value+'%'" />
+        </div>
+
+        <div class="row">
+          <span class="metric-sub">Relay Trigger</span>
+          <div class="btn-group">
+            <button id="btnTrigLow" class="ghost" onclick="sendCmd('TRIG=LOW')">Active-LOW</button>
+            <button id="btnTrigHigh" class="ghost" onclick="sendCmd('TRIG=HIGH')">Active-HIGH</button>
+          </div>
+        </div>
+
+        <button class="primary" style="width:100%" onclick="saveRule()">Save Threshold &amp; Hysteresis to EEPROM</button>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <h2>Activity Log</h2>
+        <div id="logList" class="log-list">
+          <div class="log-item"><span class="log-time">--:--:--</span><span>Waiting for Arduino data...</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Soil Sensor Calibration</h2>
+        <p class="metric-sub" style="margin-bottom:14px;">
+          Hold the probe in dry air and click <strong>Use = Dry</strong>, then dip in wet soil/water and click <strong>Use = Wet</strong>. Saved to Arduino EEPROM.
+        </p>
+        <div class="row">
+          <span class="metric-sub">Dry Raw (0%): <strong id="lblDry">900</strong></span>
+          <button class="ghost" onclick="sendCmd('CALDRY')">Use Current = Dry (0%)</button>
+        </div>
+        <div class="row" style="margin-bottom:0">
+          <span class="metric-sub">Wet Raw (100%): <strong id="lblWet">350</strong></span>
+          <button class="ghost" onclick="sendCmd('CALWET')">Use Current = Wet (100%)</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let dirtyRule = false;
+    let lastPortList = "";
+
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      setTimeout(() => el.classList.remove("show"), 2200);
+    }
+
+    async function sendCmd(cmd) {
+      try {
+        const res = await fetch("/api/cmd", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cmd })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          toast("Error: " + (data.error || "Failed"));
+        } else {
+          toast("Sent: " + cmd);
+          setTimeout(fetchState, 180);
+        }
+      } catch (e) {
+        toast("Server unreachable");
+      }
+    }
+
+    async function saveRule() {
+      const th = document.getElementById("rngThresh").value;
+      const hy = document.getElementById("rngHyst").value;
+      try {
+        const res = await fetch("/api/cmd", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cmds: ["TH=" + th, "HYST=" + hy] })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          dirtyRule = false;
+          toast("Saved TH=" + th + "%, HYST=" + hy + "% to EEPROM");
+          setTimeout(fetchState, 200);
+        } else {
+          toast("Error: " + (data.error || "Failed"));
+        }
+      } catch (e) {
+        toast("Server unreachable");
+      }
+    }
+
+    async function connectPort() {
+      const port = document.getElementById("portSelect").value;
+      const res = await fetch("/api/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ port })
+      });
+      const data = await res.json();
+      toast(data.ok ? "Connected to " + port : "Could not open " + port);
+      fetchState();
+    }
+
+    async function disconnectPort() {
+      await fetch("/api/disconnect", { method: "POST", body: "{}" });
+      toast("Disconnected (COM port released for upload)");
+      fetchState();
+    }
+
+    async function refreshPorts(activePort) {
+      try {
+        const res = await fetch("/api/ports");
+        const data = await res.json();
+        const sig = JSON.stringify(data.ports) + "|" + activePort;
+        if (sig === lastPortList) return;
+        lastPortList = sig;
+        const sel = document.getElementById("portSelect");
+        sel.innerHTML = "";
+        data.ports.forEach(p => {
+          const opt = document.createElement("option");
+          opt.value = p.device;
+          opt.textContent = p.device + " — " + p.description;
+          if (p.device === activePort) opt.selected = true;
+          sel.appendChild(opt);
+        });
+      } catch (_) {}
+    }
+
+    function drawChart(history) {
+      const canvas = document.getElementById("chart");
+      const ctx = canvas.getContext("2d");
+      const W = canvas.width, H = canvas.height;
+      ctx.clearRect(0, 0, W, H);
+
+      ctx.strokeStyle = "#18253e";
+      ctx.lineWidth = 1;
+      for (let i = 1; i <= 4; i++) {
+        const y = (H / 5) * i;
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      }
+      if (!history || history.length < 2) return;
+
+      const plot = (getter, color, maxVal) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        history.forEach((pt, idx) => {
+          const x = (idx / (history.length - 1)) * (W - 16) + 8;
+          const v = Math.max(0, Math.min(maxVal, getter(pt)));
+          const y = H - 10 - (v / maxVal) * (H - 20);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      };
+
+      plot(p => p.m, "#38bdf8", 100);
+      plot(p => p.temp, "#f59e0b", 60);
+      plot(p => p.h, "#22c55e", 100);
+    }
+
+    async function fetchState() {
+      try {
+        const res = await fetch("/api/state");
+        const snap = await res.json();
+        const s = snap.state || {};
+
+        const pill = document.getElementById("connPill");
+        const cText = document.getElementById("connText");
+        if (snap.connected) {
+          pill.classList.add("ok");
+          cText.textContent = "Connected (" + snap.port + ")";
+        } else {
+          pill.classList.remove("ok");
+          cText.textContent = snap.error ? "Disconnected" : "Waiting...";
+        }
+
+        refreshPorts(snap.port);
+
+        document.getElementById("valMoisture").textContent = (s.moisture ?? 0) + "%";
+        document.getElementById("valMoistureRaw").textContent = "Raw ADC: " + (s.moistureRaw ?? 0) + " / " + (s.adcMax ?? 1023);
+        document.getElementById("barMoisture").style.width = (s.moisture ?? 0) + "%";
+
+        if (s.dhtOk) {
+          document.getElementById("valTemp").textContent = Number(s.temp).toFixed(1) + " °C";
+          document.getElementById("valHum").textContent = Number(s.humidity).toFixed(1) + " %";
+          document.getElementById("valDhtStatus").textContent = "DHT11 OK";
+        } else {
+          document.getElementById("valTemp").textContent = "-- °C";
+          document.getElementById("valHum").textContent = "-- %";
+          document.getElementById("valDhtStatus").textContent = "DHT11 reading / check D2 wiring";
+        }
+
+        const pumpEl = document.getElementById("valPump");
+        pumpEl.textContent = s.pump ? "ON" : "OFF";
+        pumpEl.style.color = s.pump ? "#22c55e" : "#94a3b8";
+        document.getElementById("valMode").textContent = "Mode: " + String(s.mode || "auto").toUpperCase();
+
+        document.getElementById("btnAuto").className = s.mode === "auto" ? "primary" : "ghost";
+        document.getElementById("btnTrigLow").className = s.activeLow ? "primary" : "ghost";
+        document.getElementById("btnTrigHigh").className = !s.activeLow ? "primary" : "ghost";
+
+        if (!dirtyRule) {
+          document.getElementById("rngThresh").value = s.threshold ?? 40;
+          document.getElementById("lblThresh").textContent = (s.threshold ?? 40) + "%";
+          document.getElementById("rngHyst").value = s.hysteresis ?? 5;
+          document.getElementById("lblHyst").textContent = (s.hysteresis ?? 5) + "%";
+        }
+
+        document.getElementById("lblDry").textContent = s.dryRaw ?? 900;
+        document.getElementById("lblWet").textContent = s.wetRaw ?? 350;
+
+        drawChart(snap.history || []);
+
+        const logEl = document.getElementById("logList");
+        if (snap.events && snap.events.length) {
+          logEl.innerHTML = snap.events.map(ev =>
+            `<div class="log-item ${ev.level || ''}">
+              <span class="log-time">${ev.time}</span>
+              <span>${ev.msg}</span>
+            </div>`
+          ).join("");
+        }
+      } catch (_) {}
+    }
+
+    fetchState();
+    setInterval(fetchState, 1000);
+  </script>
+</body>
+</html>
